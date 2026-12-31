@@ -1,6 +1,6 @@
 # NetForge-Reach13.ps1 - BUILT FILE, do not edit directly.
 # Source modules: src/ps/00-Header.ps1 .. 05-Main.ps1 via tools/build_ps1.py
-# 00-Header.ps1 sha256:55130f64192d17da | 01-Util.ps1 sha256:3f04b73649b9a8f3 | 02-Audit.ps1 sha256:8186a2c643340c79 | 03-Profiles.ps1 sha256:440bd32ec1f769f5 | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:81f62744cdd93b1d
+# 00-Header.ps1 sha256:4605ac77996c9b4f | 01-Util.ps1 sha256:ee0ffff66552297b | 02-Audit.ps1 sha256:d33089594af59fdf | 03-Profiles.ps1 sha256:29dfbdf464a1b4bc | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:1902589685743a8d
 # ============================================================================
 # NetForge-Reach13 - true-nature upgrade of the 2022 NetForge PS1 installer
 # Target : Windows 11 Pro 26H2 (26300.10251) | HP EliteBook 845 G8 (5850U)
@@ -11,22 +11,26 @@
 # ============================================================================
 [CmdletBinding()]
 param(
-    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask')]
+    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall')]
     [string]$Mode = 'Audit',
     [string]$NicName = 'Wi-Fi',
     [string]$BackupPath = '',
     [switch]$RestoreImportedRegistry,
     [int]$WatchIntervalSeconds = 60,
     [string]$HomeSsidHint = '',
-    [string]$OfficeSsidHint = ''
+    [string]$OfficeSsidHint = '',
+    [switch]$ElevatedRelaunch
 )
 
+$script:ReleaseVersion = '1.1.0'
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'
 $script:LogFile        = 'C:\NetForgeReach13\reach13.log'
+$script:BaseFallback   = $false
 $script:KnownLatestDriver = '2024.10.231.0'
 $script:AltDriverBranch   = '2024.0.8.x'
 $script:TaskName       = 'NetForgeReach13Watch'
+$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall')
 
 # powercfg GUIDs (Wireless Adapter Settings / Power Saving Mode) - verified contract
 $script:WirelessSubgroup = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
@@ -34,6 +38,9 @@ $script:WirelessSetting  = '12bbebe6-58d6-4636-95bb-3217ef867c1a'
 $script:PcieSubgroup     = '501a4d13-42af-4429-9fd1-a8218c268e20'
 $script:AspmSetting      = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
 $script:SleepSubgroup    = '238c9fa8-0aad-41ed-83f4-97be242c8f20'
+$script:SleepSetting     = '29f6c1db-86da-48c5-9fdb-f2b67b1f44da'
+$script:DisplaySubgroup  = '7516b95f-f776-4464-8c53-06167f40cc99'
+$script:VideoIdleSetting = '3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e'
 $script:StandbyNetSetting = 'f15576e8-98b7-4186-b944-eafa664402d9'
 
 $script:DohTemplates = @{
@@ -60,6 +67,33 @@ $script:AntiStallReg = @{
 # 01-Util.ps1 - logging, native runner, backup, NIC helpers, powercfg helpers
 # ----------------------------------------------------------------------------
 
+function Initialize-R13BaseDir {
+    # Pick a writable base before anything logs or writes audit JSON. C:\NetForgeReach13
+    # needs creation rights at the drive root; when denied (standard user), fall back to
+    # %TEMP%\NetForgeReach13 so read-only Audit always succeeds. Mutating modes elevate
+    # first (05-Main), then the primary path is used.
+    $probe = Join-Path $script:BaseDir '.write-probe'
+    try {
+        New-Item -ItemType Directory -Path $script:BaseDir -Force -ErrorAction Stop | Out-Null
+        New-Item -ItemType Directory -Path $script:BackupRoot -Force -ErrorAction Stop | Out-Null
+        Set-Content -Path $probe -Value 'ok' -Encoding ASCII -ErrorAction Stop
+        Remove-Item $probe -Force -ErrorAction SilentlyContinue
+        return $script:BaseDir
+    } catch {
+        $script:BaseDir = Join-Path $env:TEMP 'NetForgeReach13'
+        $script:BackupRoot = Join-Path $script:BaseDir 'Backup'
+        $script:LogFile = Join-Path $script:BaseDir 'reach13.log'
+        $script:BaseFallback = $true
+        try {
+            New-Item -ItemType Directory -Path $script:BaseDir -Force -ErrorAction Stop | Out-Null
+            New-Item -ItemType Directory -Path $script:BackupRoot -Force -ErrorAction Stop | Out-Null
+        } catch {
+            Write-Host ("[WARN] Neither C:\NetForgeReach13 nor $env:TEMP\NetForgeReach13 is writable; logging to console only.")
+        }
+        return $script:BaseDir
+    }
+}
+
 function Write-R13Log {
     param([string]$Level, [string]$Message)
     $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
@@ -71,6 +105,12 @@ function Write-R13Log {
     Write-Host $line -ForegroundColor $color
     try {
         if (-not (Test-Path $script:BaseDir)) { New-Item -ItemType Directory -Path $script:BaseDir -Force | Out-Null }
+        if (Test-Path $script:LogFile) {
+            $len = (Get-Item $script:LogFile -ErrorAction SilentlyContinue).Length
+            if ($len -gt 2097152) {
+                Move-Item $script:LogFile (Join-Path $script:BaseDir 'reach13.log.1') -Force -ErrorAction SilentlyContinue
+            }
+        }
         Add-Content -Path $script:LogFile -Value $line -Encoding ASCII -ErrorAction SilentlyContinue
     } catch { }
 }
@@ -371,7 +411,11 @@ function Invoke-R13Audit {
     $drv = Get-R13WlanDriver
     $report.driver = [ordered]@{ version = $drv.Version; date = $drv.Date; known_latest = $script:KnownLatestDriver
                                  alt_branch_observed = $script:AltDriverBranch }
-    if ($drv.Version -and ([version]$drv.Version -lt [version]$script:KnownLatestDriver)) {
+    $drvIsOld = $false
+    try {
+        if ($drv.Version) { $drvIsOld = ([version]$drv.Version -lt [version]$script:KnownLatestDriver) }
+    } catch { $drvIsOld = $false; Write-R13Log 'WARN' "Driver version '$($drv.Version)' could not be parsed as [version]; comparison skipped." }
+    if ($drvIsOld) {
         Add-Finding 'DRIVER-UPDATE' 'medium' ("Installed RTL8822CE driver $($drv.Version) predates known latest $($script:KnownLatestDriver). Update manually from HP after backup; script never auto-installs drivers.")
     } else {
         Add-Finding 'DRIVER-UPDATE' 'info' "Driver $($drv.Version) is at/above known latest $($script:KnownLatestDriver), or version could not be parsed."
@@ -479,10 +523,19 @@ function Invoke-R13Audit {
 
     $report.findings = $findings
     $report.finding_count = $findings.Count
+    $report.release_version = $script:ReleaseVersion
+    $report.base_dir = $script:BaseDir
+    $report.base_fallback = [bool]$script:BaseFallback
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    New-Item -ItemType Directory -Path $script:BaseDir -Force | Out-Null
     $outPath = Join-Path $script:BaseDir ("audit-{0}.json" -f $stamp)
-    $report | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII
+    try {
+        New-Item -ItemType Directory -Path $script:BaseDir -Force -ErrorAction Stop | Out-Null
+        $report | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII -ErrorAction Stop
+    } catch {
+        $outPath = Join-Path $env:TEMP ("audit-{0}.json" -f $stamp)
+        $report | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII
+        Write-R13Log 'WARN' ("Primary audit path unwritable; wrote fallback $outPath : " + $_.Exception.Message)
+    }
     Write-R13Log 'OK' ("Audit JSON -> $outPath ({0} findings)" -f $findings.Count)
     Write-R13Log 'ACT' '=== AUDIT DONE (nothing was changed) ==='
     return $report
@@ -603,8 +656,8 @@ function Invoke-R13Lecture {
         Write-R13Log 'ACT' 'LECTURE ON (battery): anti-stall radio + never-sleep display + brightness step-down'
         Set-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting 1 'WirelessAdapter' | Out-Null
         Set-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting 1 'PCIeASPM' | Out-Null
-        Set-R13PowerIndex 'dc' 'SUB_VIDEO' 'VIDEOIDLE' 0 'DisplayTimeout' | Out-Null
-        Set-R13PowerIndex 'dc' 'SUB_SLEEP' 'STANDBYIDLE' 0 'SleepTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' $script:DisplaySubgroup $script:VideoIdleSetting 0 'DisplayTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' $script:SleepSubgroup $script:SleepSetting 0 'SleepTimeout' | Out-Null
         $r = Invoke-R13Native 'powercfg.exe' ("/setdcvalueindex SCHEME_CURRENT $($script:SleepSubgroup) $($script:StandbyNetSetting) 0")
         Invoke-R13Native 'powercfg.exe' '/setactive SCHEME_CURRENT' | Out-Null
         if ($r.ExitCode -eq 0) { Write-R13Log 'OK' 'Standby networking (DC) disabled - Modern Standby will not drain the battery hunting Wi-Fi.' }
@@ -613,8 +666,8 @@ function Invoke-R13Lecture {
         Write-R13Log 'ACT' 'Lecture budget check: 53Wh design at 85% health = 7.51W average over 6h. Keep VP9 hardware decode on (edge://gpu / chrome://gpu -> Video Decode: Hardware accelerated) and YouTube quality at 1080p; display at 35% is the biggest lever after decode path.'
     } else {
         Write-R13Log 'ACT' 'LECTURE OFF: restoring display/sleep timeouts (radio indexes stay Lecture-safe by design)'
-        Set-R13PowerIndex 'dc' 'SUB_VIDEO' 'VIDEOIDLE' 600 'DisplayTimeout' | Out-Null
-        Set-R13PowerIndex 'dc' 'SUB_SLEEP' 'STANDBYIDLE' 900 'SleepTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' $script:DisplaySubgroup $script:VideoIdleSetting 600 'DisplayTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' $script:SleepSubgroup $script:SleepSetting 900 'SleepTimeout' | Out-Null
         Set-R13BrightnessPercent 70 | Out-Null
     }
 }
@@ -707,6 +760,18 @@ function Invoke-R13Restore {
         Write-R13Log 'SKIP' 'Registry .reg imports skipped (pass -RestoreImportedRegistry only if scalar restore is not enough).'
     }
     Write-R13Log 'OK' 'Restore complete. Reboot once to latch adapter values.'
+}
+
+function Invoke-R13Uninstall {
+    # One-shot ship-and-forget undo: stop watcher task, restore recorded values.
+    # Deliberately does NOT touch C:\NetForge (the companion tray daemon is a
+    # separate install with its own Uninstall-NetForge.cmd) and does NOT delete
+    # backup bundles - those are the user's restore history.
+    Assert-R13Admin 'Uninstall'
+    Write-R13Log 'ACT' 'UNINSTALL: removing watcher task, then restoring recorded values...'
+    try { Uninstall-R13WatcherTask } catch { Write-R13Log 'WARN' ("Watcher task removal: " + $_.Exception.Message) }
+    Invoke-R13Restore
+    Write-R13Log 'OK' 'Uninstall complete. Backups retained under the Backup root; reboot once to latch adapter values.'
 }
 # ----------------------------------------------------------------------------
 # 04-XdpProbe.ps1 - XDP / eBPF applicability probe for THIS hardware + OS SKU.
@@ -847,8 +912,35 @@ function Uninstall-R13WatcherTask {
     Write-R13Log 'OK' "Scheduled task '$($script:TaskName)' removed (if present). Watch loop stopped via task end if running."
 }
 
+function Invoke-R13EnsureElevated {
+    # Ship-and-forget: mutating modes relaunch once through UAC instead of dying
+    # with "run as admin". Read-only modes (Audit/XdpProbe) never elevate.
+    # The scheduled Watcher task already runs Highest, so it never re-enters here;
+    # -ElevatedRelaunch is the loop guard for the manual relaunch path.
+    if ($ElevatedRelaunch) { return }
+    if ($script:MutatingModes -notcontains $Mode) { return }
+    if (Test-R13Admin) { return }
+    if (-not $PSCommandPath) {
+        throw 'Not elevated and script path unknown (pasted session?). Save as .ps1 and re-run from a file, or open Terminal (Admin).'
+    }
+    $parts = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath),
+               '-Mode', $Mode, '-NicName', ('"{0}"' -f $NicName),
+               '-WatchIntervalSeconds', [string]$WatchIntervalSeconds, '-ElevatedRelaunch')
+    if ($BackupPath) { $parts += @('-BackupPath', ('"{0}"' -f $BackupPath)) }
+    if ($RestoreImportedRegistry) { $parts += '-RestoreImportedRegistry' }
+    if ($HomeSsidHint) { $parts += @('-HomeSsidHint', ('"{0}"' -f $HomeSsidHint)) }
+    if ($OfficeSsidHint) { $parts += @('-OfficeSsidHint', ('"{0}"' -f $OfficeSsidHint)) }
+    $argLine = $parts -join ' '
+    Write-R13Log 'ACT' "Mode $Mode needs elevation - relaunching via UAC: powershell.exe $argLine"
+    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru
+    Write-R13Log 'ACT' "Elevated instance finished with exit code $($proc.ExitCode). Original non-elevated instance exits now."
+    exit ([int]$proc.ExitCode)
+}
+
 # ------------------------------- dispatch -----------------------------------
-Write-R13Log 'ACT' ("NetForge-Reach13 mode=$Mode nic=$NicName host=$env:COMPUTERNAME user=$env:USERNAME admin=$(Test-R13Admin)")
+Initialize-R13BaseDir | Out-Null
+Invoke-R13EnsureElevated
+Write-R13Log 'ACT' ("NetForge-Reach13 v{0} mode={1} nic={2} host={3} user={4} admin={5} base={6}{7}" -f $script:ReleaseVersion, $Mode, $NicName, $env:COMPUTERNAME, $env:USERNAME, (Test-R13Admin), $script:BaseDir, $(if ($script:BaseFallback) { ' (TEMP fallback)' } else { '' }))
 switch ($Mode) {
     'Audit'                { Invoke-R13Audit | Out-Null }
     'XdpProbe'             { Invoke-R13XdpProbe | Out-Null }
@@ -860,5 +952,6 @@ switch ($Mode) {
     'Watch'                { Invoke-R13Watch }
     'InstallWatcherTask'   { Install-R13WatcherTask }
     'UninstallWatcherTask' { Uninstall-R13WatcherTask }
+    'Uninstall'            { Invoke-R13Uninstall }
 }
 Write-R13Log 'ACT' "Done: $Mode"

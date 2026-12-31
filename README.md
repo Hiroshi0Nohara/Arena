@@ -12,16 +12,19 @@ with backup + read-back verification, and an XDP/eBPF probe (see
 
 ## Run it (in this order, on your PC)
 
-Copy `NetForge-Reach13.ps1` anywhere (e.g. Desktop). Open **Start → Terminal (Admin)**.
+Copy `NetForge-Reach13.ps1` anywhere (e.g. Desktop). **v1.1.0 ship-and-forget:**
+mutating modes auto-relaunch through UAC when not elevated — no more "run as
+admin" dead ends. Read-only modes (Audit/XdpProbe) never elevate.
 
 ```powershell
 # 1. READ-ONLY audit first. Changes nothing. Writes C:\NetForgeReach13\audit-<stamp>.json
+#    (falls back to %TEMP%\NetForgeReach13 automatically if C:\ root is not writable)
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Audit
 
 # 2. XDP/eBPF applicability report (read-only)
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode XdpProbe
 
-# 3. Apply the profile for where you are (creates a full backup bundle FIRST)
+# 3. Apply the profile for where you are (creates a full backup bundle FIRST, then UAC if needed)
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode ApplyHome    # BSNL 2.4GHz home
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode ApplyOffice  # 5GHz office (PreferBand flips)
 
@@ -33,12 +36,21 @@ powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode LectureOff
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode InstallWatcherTask
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Watch        # or run manually
 
-# 6. Undo everything recorded in the newest backup
+# 6. Undo everything recorded in the newest backup (Restore), or full removal (Uninstall:
+#    watcher task removed + recorded values restored; backups and C:\NetForge untouched)
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Restore
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Uninstall
 ```
 
-Logs: `C:\NetForgeReach13\reach13.log` · Backups: `C:\NetForgeReach13\Backup\<stamp>\`
+Logs: `C:\NetForgeReach13\reach13.log` (auto-rotates at 2 MB to `reach13.log.1`) ·
+Backups: `C:\NetForgeReach13\Backup\<stamp>\`
 (`manifest.json` + `.reg` exports + powercfg/tcp/dns dumps).
+
+Optional on-PC lint (needs internet once, PowerShell 5.1 OK):
+`Install-Module PSScriptAnalyzer -Scope CurrentUser; Invoke-ScriptAnalyzer .\NetForge-Reach13.ps1`
+
+Release zip: `dist/NetForge-Reach13-1.1.0.zip` (built by `tools/package_release.py`,
+SHA-256 recorded in `release-manifest.json`).
 
 ## What changes vs the 2022 script (the short list)
 
@@ -87,7 +99,10 @@ python3 tests/smoke_dashboard.py      # live HTTP probe via ops/browser_probe.py
 python3 tools/audit_snapshot.py fixtures/sample_snapshot.json
 ```
 
-Requires Python 3 stdlib only. No npm/pip dependencies by design.
-Known sandbox gap (recorded, PROOF A): the PowerShell binary could not be
-downloaded here (release-assets host blocked), so the .ps1 is validated by
-static contract tests; that is why step 1 above is a read-only Audit.
+Requires Python 3 stdlib only. No npm/pip dependencies by design (the optional
+grammar check uses `tree-sitter` + `tree-sitter-powershell` if installed).
+Validation status (v1.1.0): the .ps1 now passes a **real PowerShell grammar
+parse** via tree-sitter-powershell 0.26.4 (7 files, 0 error nodes — see
+`tools/check_ps_parse.py`); execution on Windows hardware is still proven by
+the read-only Audit-first runbook above, since no pwsh runtime exists in the
+sandbox (release-assets host blocked, recorded SD-010).

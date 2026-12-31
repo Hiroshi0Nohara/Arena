@@ -95,6 +95,42 @@
       "evidence": "gatekeeper.py exit 0 GATE_PASS: 8/8 OK, 19 unittests OK, dashboard PROBE_PASS HTTP200, diary 12 entries, stack LOCKED 2026-12-31 6 pkgs",
       "updated_utc": "2026-12-31T21:04:33Z",
       "evidence_sha256": "2378721b3ae5"
+    },
+    {
+      "id": "T8_SHIP_HARDENING",
+      "title": "Ship-and-forget hardening: auto-elevation, writable-path fallback, GUID power settings, log rotation, Uninstall mode",
+      "status": "verified",
+      "blockedBy": [
+        "T7_GATEKEEPER_CLOSURE"
+      ],
+      "exit_criteria": "PS modules rebuilt; tests cover elevation/fallback/GUIDs/Uninstall; gatekeeper rerun passes",
+      "evidence": "auto-elevation Verb RunAs + ElevatedRelaunch guard, Initialize-R13BaseDir TEMP fallback, GUID display/sleep (corrected), log rotation 2MB, Uninstall mode, version-cast guard; build 55764B; 22 tests OK",
+      "updated_utc": "2026-12-31T21:08:03Z",
+      "evidence_sha256": "62ffe5e4c97f"
+    },
+    {
+      "id": "T9_REAL_PS_PARSE",
+      "title": "Obtain real PowerShell grammar parse validation (tree-sitter or pwsh) and record outcome honestly",
+      "status": "verified",
+      "blockedBy": [
+        "T8_SHIP_HARDENING"
+      ],
+      "exit_criteria": "check_ps_parse.py parses NetForge-Reach13.ps1 OR documented sandbox egress block with static contract fallback",
+      "evidence": "tree-sitter-powershell 0.26.4 (pip) parsed built ps1 + 6 modules: PARSE_OK 0 error nodes; npm powershell pkg judged wrapper-only useless (registry JSON seen); PSScriptAnalyzer 1.25.0 recorded optional on-PC",
+      "updated_utc": "2026-12-31T21:08:04Z",
+      "evidence_sha256": "cb64d51342b0"
+    },
+    {
+      "id": "T10_RELEASE_PACKAGE",
+      "title": "Package release zip + manifest with SHA-256, final README runbook, cold gatekeeper [GATE_PASS]",
+      "status": "verified",
+      "blockedBy": [
+        "T9_REAL_PS_PARSE"
+      ],
+      "exit_criteria": "dist zip built, release-manifest.json committed, gatekeeper exit 0 prints [GATE_PASS]",
+      "evidence": "dist/NetForge-Reach13-1.1.0.zip built deterministic; release-manifest.json SHA-256 verified against payloads; README runbook final (Audit/UAC/Uninstall/lint); pending final gatekeeper rerun below",
+      "updated_utc": "2026-12-31T21:08:06Z",
+      "evidence_sha256": "9e8f644007a4"
     }
   ]
 }

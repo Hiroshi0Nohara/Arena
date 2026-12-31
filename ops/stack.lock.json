@@ -31,6 +31,18 @@
     "pytest-registry-probe-only": {
       "version": "9.2.0",
       "source_uri": "https://pypi.org/project/pytest/9.2.0/"
+    },
+    "tree-sitter": {
+      "version": "0.27.0",
+      "source_uri": "https://pypi.org/project/tree-sitter/0.27.0/"
+    },
+    "tree-sitter-powershell": {
+      "version": "0.26.4",
+      "source_uri": "https://pypi.org/project/tree-sitter-powershell/0.26.4/"
+    },
+    "psscriptanalyzer": {
+      "version": "1.25.0",
+      "source_uri": "https://www.powershellgallery.com/packages/PSScriptAnalyzer/1.25.0"
     }
   },
   "whitelisted_legacy_exceptions": [],

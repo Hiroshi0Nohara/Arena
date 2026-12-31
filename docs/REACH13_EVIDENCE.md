@@ -48,3 +48,13 @@ Scoring per your instruction: **REACH 1–13** = how hard the source was to find
 - No BSNL primary MTU document exists (see #13) — empirical probe is the only honest path.
 - No Realtek-published statement on native-XDP support in RTWlanE was found either way; treated as *no evidence*, which is why XDP is probe-only (see XDP verdict doc).
 - PS5.1 parse/execution on your real machine is untested from this sandbox (#24). First run must be `-Mode Audit`.
+
+## Addendum — v1.1.0 ship-and-forget pass (2026-12-31, second turn)
+
+| # | Find | REACH | PROOF | Where opened |
+|---|---|---|---|---|
+| 25 | **Real PowerShell grammar parse now passes**: tree-sitter-powershell 0.26.4 (PyPI latest, `pip index` seen) parsed the deliverable + all 6 modules with **0 ERROR nodes**. Closes most of gap #24 (syntax); execution on Windows remains Audit-first | 12 | A | `tools/check_ps_parse.py` output this turn; SD-013 |
+| 26 | npm `powershell` package (v2.4.0) is only a Node wrapper around a system pwsh — **useless** in this sandbox; correctly not used | 11 | A | registry.npmjs.org search JSON seen this turn |
+| 27 | PSScriptAnalyzer **1.25.0** current, min PS 5.1 — optional on-PC lint added to README runbook; cannot execute here (needs pwsh) | 9 | A | PSGallery package page fetched this turn; SD-014 |
+| 28 | **Corrected GUIDs** (from-memory values were wrong): SUB_VIDEO `7516b95f-f776-4464-8c53-06167f40cc99`, VIDEOIDLE `3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e`, STANDBYIDLE `29f6c1db-86da-48c5-9fdb-f2b67b1f44da`. Lecture mode now uses GUIDs, not aliases | 11 | B | powercfg `/query` outputs quoted at SuperUser + LabCore (secondary quoting of primary tool output); SD-015 |
+| 29 | Ship gaps fixed in code: UAC auto-elevation for mutating modes (`-ElevatedRelaunch` loop guard), writable-base fallback to `%TEMP%` for Audit, `[version]`-cast crash guard in Audit, 2 MB log rotation, one-shot `Uninstall` mode, release zip + SHA-256 manifest (`tools/package_release.py`) | 13 | A | src/ps/00–05 this turn; 22 unittests incl. grammar parse

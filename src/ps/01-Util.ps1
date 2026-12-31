@@ -2,6 +2,33 @@
 # 01-Util.ps1 - logging, native runner, backup, NIC helpers, powercfg helpers
 # ----------------------------------------------------------------------------
 
+function Initialize-R13BaseDir {
+    # Pick a writable base before anything logs or writes audit JSON. C:\NetForgeReach13
+    # needs creation rights at the drive root; when denied (standard user), fall back to
+    # %TEMP%\NetForgeReach13 so read-only Audit always succeeds. Mutating modes elevate
+    # first (05-Main), then the primary path is used.
+    $probe = Join-Path $script:BaseDir '.write-probe'
+    try {
+        New-Item -ItemType Directory -Path $script:BaseDir -Force -ErrorAction Stop | Out-Null
+        New-Item -ItemType Directory -Path $script:BackupRoot -Force -ErrorAction Stop | Out-Null
+        Set-Content -Path $probe -Value 'ok' -Encoding ASCII -ErrorAction Stop
+        Remove-Item $probe -Force -ErrorAction SilentlyContinue
+        return $script:BaseDir
+    } catch {
+        $script:BaseDir = Join-Path $env:TEMP 'NetForgeReach13'
+        $script:BackupRoot = Join-Path $script:BaseDir 'Backup'
+        $script:LogFile = Join-Path $script:BaseDir 'reach13.log'
+        $script:BaseFallback = $true
+        try {
+            New-Item -ItemType Directory -Path $script:BaseDir -Force -ErrorAction Stop | Out-Null
+            New-Item -ItemType Directory -Path $script:BackupRoot -Force -ErrorAction Stop | Out-Null
+        } catch {
+            Write-Host ("[WARN] Neither C:\NetForgeReach13 nor $env:TEMP\NetForgeReach13 is writable; logging to console only.")
+        }
+        return $script:BaseDir
+    }
+}
+
 function Write-R13Log {
     param([string]$Level, [string]$Message)
     $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
@@ -13,6 +40,12 @@ function Write-R13Log {
     Write-Host $line -ForegroundColor $color
     try {
         if (-not (Test-Path $script:BaseDir)) { New-Item -ItemType Directory -Path $script:BaseDir -Force | Out-Null }
+        if (Test-Path $script:LogFile) {
+            $len = (Get-Item $script:LogFile -ErrorAction SilentlyContinue).Length
+            if ($len -gt 2097152) {
+                Move-Item $script:LogFile (Join-Path $script:BaseDir 'reach13.log.1') -Force -ErrorAction SilentlyContinue
+            }
+        }
         Add-Content -Path $script:LogFile -Value $line -Encoding ASCII -ErrorAction SilentlyContinue
     } catch { }
 }

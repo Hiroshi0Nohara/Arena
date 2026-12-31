@@ -3,8 +3,9 @@
   "active_profile": "custom",
   "timeout_seconds_per_cmd": 180,
   "commands": [
-    "python3 -m py_compile tools/audit_snapshot.py tools/build_ps1.py tools/dashboard.py tests/test_reach13.py tests/smoke_dashboard.py",
+    "python3 -m py_compile tools/audit_snapshot.py tools/build_ps1.py tools/check_ps_parse.py tools/package_release.py tools/dashboard.py tests/test_reach13.py tests/smoke_dashboard.py",
     "python3 tools/build_ps1.py --check",
+    "python3 tools/check_ps_parse.py",
     "python3 -m unittest discover -s tests -v",
     "python3 tests/smoke_dashboard.py"
   ],

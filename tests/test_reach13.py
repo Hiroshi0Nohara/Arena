@@ -121,8 +121,29 @@ class PowerShellContractTests(unittest.TestCase):
         self.assertNotIn("function ", head)
 
     def test_required_modes_present(self):
-        for m in ["'Audit'", "'ApplyHome'", "'ApplyOffice'", "'LectureOn'", "'Restore'", "'Watch'", "'XdpProbe'"]:
+        for m in ["'Audit'", "'ApplyHome'", "'ApplyOffice'", "'LectureOn'", "'Restore'", "'Watch'", "'XdpProbe'", "'Uninstall'"]:
             self.assertIn(m, self.text)
+
+    def test_ship_hardening_tokens(self):
+        for token in [
+            "Verb RunAs",
+            "ElevatedRelaunch",
+            "Invoke-R13EnsureElevated",
+            "Initialize-R13BaseDir",
+            "reach13.log.1",
+            "7516b95f-f776-4464-8c53-06167f40cc99",
+            "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e",
+            "29f6c1db-86da-48c5-9fdb-f2b67b1f44da",
+            "Invoke-R13Uninstall",
+            "ReleaseVersion",
+        ]:
+            self.assertIn(token, self.text)
+
+    def test_no_powercfg_aliases_for_display_sleep(self):
+        src03 = (ROOT / "src" / "ps" / "03-Profiles.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("'SUB_VIDEO'", src03)
+        self.assertNotIn("'VIDEOIDLE'", src03)
+        self.assertNotIn("'STANDBYIDLE'", src03)
 
     def test_contract_constants_synced(self):
         self.assertIn(A.KNOWN_LATEST_DRIVER, self.text)
@@ -162,6 +183,19 @@ class PowerShellContractTests(unittest.TestCase):
                            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("CHECK_OK", r.stdout)
+
+
+class GrammarParseTests(unittest.TestCase):
+    def test_powershell_grammar_parse(self):
+        try:
+            import tree_sitter_powershell  # noqa: F401
+            from tree_sitter import Language, Parser  # noqa: F401
+        except ImportError:
+            self.skipTest("tree-sitter bindings unavailable; static contract tests still apply")
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "check_ps_parse.py")],
+                           cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PARSE_OK", r.stdout)
 
 
 class StackLockTests(unittest.TestCase):

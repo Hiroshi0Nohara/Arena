@@ -106,7 +106,11 @@ function Invoke-R13Audit {
     $drv = Get-R13WlanDriver
     $report.driver = [ordered]@{ version = $drv.Version; date = $drv.Date; known_latest = $script:KnownLatestDriver
                                  alt_branch_observed = $script:AltDriverBranch }
-    if ($drv.Version -and ([version]$drv.Version -lt [version]$script:KnownLatestDriver)) {
+    $drvIsOld = $false
+    try {
+        if ($drv.Version) { $drvIsOld = ([version]$drv.Version -lt [version]$script:KnownLatestDriver) }
+    } catch { $drvIsOld = $false; Write-R13Log 'WARN' "Driver version '$($drv.Version)' could not be parsed as [version]; comparison skipped." }
+    if ($drvIsOld) {
         Add-Finding 'DRIVER-UPDATE' 'medium' ("Installed RTL8822CE driver $($drv.Version) predates known latest $($script:KnownLatestDriver). Update manually from HP after backup; script never auto-installs drivers.")
     } else {
         Add-Finding 'DRIVER-UPDATE' 'info' "Driver $($drv.Version) is at/above known latest $($script:KnownLatestDriver), or version could not be parsed."
@@ -214,10 +218,19 @@ function Invoke-R13Audit {
 
     $report.findings = $findings
     $report.finding_count = $findings.Count
+    $report.release_version = $script:ReleaseVersion
+    $report.base_dir = $script:BaseDir
+    $report.base_fallback = [bool]$script:BaseFallback
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    New-Item -ItemType Directory -Path $script:BaseDir -Force | Out-Null
     $outPath = Join-Path $script:BaseDir ("audit-{0}.json" -f $stamp)
-    $report | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII
+    try {
+        New-Item -ItemType Directory -Path $script:BaseDir -Force -ErrorAction Stop | Out-Null
+        $report | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII -ErrorAction Stop
+    } catch {
+        $outPath = Join-Path $env:TEMP ("audit-{0}.json" -f $stamp)
+        $report | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII
+        Write-R13Log 'WARN' ("Primary audit path unwritable; wrote fallback $outPath : " + $_.Exception.Message)
+    }
     Write-R13Log 'OK' ("Audit JSON -> $outPath ({0} findings)" -f $findings.Count)
     Write-R13Log 'ACT' '=== AUDIT DONE (nothing was changed) ==='
     return $report

@@ -114,8 +114,8 @@ function Invoke-R13Lecture {
         Write-R13Log 'ACT' 'LECTURE ON (battery): anti-stall radio + never-sleep display + brightness step-down'
         Set-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting 1 'WirelessAdapter' | Out-Null
         Set-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting 1 'PCIeASPM' | Out-Null
-        Set-R13PowerIndex 'dc' 'SUB_VIDEO' 'VIDEOIDLE' 0 'DisplayTimeout' | Out-Null
-        Set-R13PowerIndex 'dc' 'SUB_SLEEP' 'STANDBYIDLE' 0 'SleepTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' $script:DisplaySubgroup $script:VideoIdleSetting 0 'DisplayTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' $script:SleepSubgroup $script:SleepSetting 0 'SleepTimeout' | Out-Null
         $r = Invoke-R13Native 'powercfg.exe' ("/setdcvalueindex SCHEME_CURRENT $($script:SleepSubgroup) $($script:StandbyNetSetting) 0")
         Invoke-R13Native 'powercfg.exe' '/setactive SCHEME_CURRENT' | Out-Null
         if ($r.ExitCode -eq 0) { Write-R13Log 'OK' 'Standby networking (DC) disabled - Modern Standby will not drain the battery hunting Wi-Fi.' }
@@ -124,8 +124,8 @@ function Invoke-R13Lecture {
         Write-R13Log 'ACT' 'Lecture budget check: 53Wh design at 85% health = 7.51W average over 6h. Keep VP9 hardware decode on (edge://gpu / chrome://gpu -> Video Decode: Hardware accelerated) and YouTube quality at 1080p; display at 35% is the biggest lever after decode path.'
     } else {
         Write-R13Log 'ACT' 'LECTURE OFF: restoring display/sleep timeouts (radio indexes stay Lecture-safe by design)'
-        Set-R13PowerIndex 'dc' 'SUB_VIDEO' 'VIDEOIDLE' 600 'DisplayTimeout' | Out-Null
-        Set-R13PowerIndex 'dc' 'SUB_SLEEP' 'STANDBYIDLE' 900 'SleepTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' $script:DisplaySubgroup $script:VideoIdleSetting 600 'DisplayTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' $script:SleepSubgroup $script:SleepSetting 900 'SleepTimeout' | Out-Null
         Set-R13BrightnessPercent 70 | Out-Null
     }
 }
@@ -218,4 +218,16 @@ function Invoke-R13Restore {
         Write-R13Log 'SKIP' 'Registry .reg imports skipped (pass -RestoreImportedRegistry only if scalar restore is not enough).'
     }
     Write-R13Log 'OK' 'Restore complete. Reboot once to latch adapter values.'
+}
+
+function Invoke-R13Uninstall {
+    # One-shot ship-and-forget undo: stop watcher task, restore recorded values.
+    # Deliberately does NOT touch C:\NetForge (the companion tray daemon is a
+    # separate install with its own Uninstall-NetForge.cmd) and does NOT delete
+    # backup bundles - those are the user's restore history.
+    Assert-R13Admin 'Uninstall'
+    Write-R13Log 'ACT' 'UNINSTALL: removing watcher task, then restoring recorded values...'
+    try { Uninstall-R13WatcherTask } catch { Write-R13Log 'WARN' ("Watcher task removal: " + $_.Exception.Message) }
+    Invoke-R13Restore
+    Write-R13Log 'OK' 'Uninstall complete. Backups retained under the Backup root; reboot once to latch adapter values.'
 }

@@ -81,8 +81,35 @@ function Uninstall-R13WatcherTask {
     Write-R13Log 'OK' "Scheduled task '$($script:TaskName)' removed (if present). Watch loop stopped via task end if running."
 }
 
+function Invoke-R13EnsureElevated {
+    # Ship-and-forget: mutating modes relaunch once through UAC instead of dying
+    # with "run as admin". Read-only modes (Audit/XdpProbe) never elevate.
+    # The scheduled Watcher task already runs Highest, so it never re-enters here;
+    # -ElevatedRelaunch is the loop guard for the manual relaunch path.
+    if ($ElevatedRelaunch) { return }
+    if ($script:MutatingModes -notcontains $Mode) { return }
+    if (Test-R13Admin) { return }
+    if (-not $PSCommandPath) {
+        throw 'Not elevated and script path unknown (pasted session?). Save as .ps1 and re-run from a file, or open Terminal (Admin).'
+    }
+    $parts = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath),
+               '-Mode', $Mode, '-NicName', ('"{0}"' -f $NicName),
+               '-WatchIntervalSeconds', [string]$WatchIntervalSeconds, '-ElevatedRelaunch')
+    if ($BackupPath) { $parts += @('-BackupPath', ('"{0}"' -f $BackupPath)) }
+    if ($RestoreImportedRegistry) { $parts += '-RestoreImportedRegistry' }
+    if ($HomeSsidHint) { $parts += @('-HomeSsidHint', ('"{0}"' -f $HomeSsidHint)) }
+    if ($OfficeSsidHint) { $parts += @('-OfficeSsidHint', ('"{0}"' -f $OfficeSsidHint)) }
+    $argLine = $parts -join ' '
+    Write-R13Log 'ACT' "Mode $Mode needs elevation - relaunching via UAC: powershell.exe $argLine"
+    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru
+    Write-R13Log 'ACT' "Elevated instance finished with exit code $($proc.ExitCode). Original non-elevated instance exits now."
+    exit ([int]$proc.ExitCode)
+}
+
 # ------------------------------- dispatch -----------------------------------
-Write-R13Log 'ACT' ("NetForge-Reach13 mode=$Mode nic=$NicName host=$env:COMPUTERNAME user=$env:USERNAME admin=$(Test-R13Admin)")
+Initialize-R13BaseDir | Out-Null
+Invoke-R13EnsureElevated
+Write-R13Log 'ACT' ("NetForge-Reach13 v{0} mode={1} nic={2} host={3} user={4} admin={5} base={6}{7}" -f $script:ReleaseVersion, $Mode, $NicName, $env:COMPUTERNAME, $env:USERNAME, (Test-R13Admin), $script:BaseDir, $(if ($script:BaseFallback) { ' (TEMP fallback)' } else { '' }))
 switch ($Mode) {
     'Audit'                { Invoke-R13Audit | Out-Null }
     'XdpProbe'             { Invoke-R13XdpProbe | Out-Null }
@@ -94,5 +121,6 @@ switch ($Mode) {
     'Watch'                { Invoke-R13Watch }
     'InstallWatcherTask'   { Install-R13WatcherTask }
     'UninstallWatcherTask' { Uninstall-R13WatcherTask }
+    'Uninstall'            { Invoke-R13Uninstall }
 }
 Write-R13Log 'ACT' "Done: $Mode"

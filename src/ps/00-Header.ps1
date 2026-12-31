@@ -8,22 +8,26 @@
 # ============================================================================
 [CmdletBinding()]
 param(
-    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask')]
+    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall')]
     [string]$Mode = 'Audit',
     [string]$NicName = 'Wi-Fi',
     [string]$BackupPath = '',
     [switch]$RestoreImportedRegistry,
     [int]$WatchIntervalSeconds = 60,
     [string]$HomeSsidHint = '',
-    [string]$OfficeSsidHint = ''
+    [string]$OfficeSsidHint = '',
+    [switch]$ElevatedRelaunch
 )
 
+$script:ReleaseVersion = '1.1.0'
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'
 $script:LogFile        = 'C:\NetForgeReach13\reach13.log'
+$script:BaseFallback   = $false
 $script:KnownLatestDriver = '2024.10.231.0'
 $script:AltDriverBranch   = '2024.0.8.x'
 $script:TaskName       = 'NetForgeReach13Watch'
+$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall')
 
 # powercfg GUIDs (Wireless Adapter Settings / Power Saving Mode) - verified contract
 $script:WirelessSubgroup = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
@@ -31,6 +35,9 @@ $script:WirelessSetting  = '12bbebe6-58d6-4636-95bb-3217ef867c1a'
 $script:PcieSubgroup     = '501a4d13-42af-4429-9fd1-a8218c268e20'
 $script:AspmSetting      = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
 $script:SleepSubgroup    = '238c9fa8-0aad-41ed-83f4-97be242c8f20'
+$script:SleepSetting     = '29f6c1db-86da-48c5-9fdb-f2b67b1f44da'
+$script:DisplaySubgroup  = '7516b95f-f776-4464-8c53-06167f40cc99'
+$script:VideoIdleSetting = '3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e'
 $script:StandbyNetSetting = 'f15576e8-98b7-4186-b944-eafa664402d9'
 
 $script:DohTemplates = @{
