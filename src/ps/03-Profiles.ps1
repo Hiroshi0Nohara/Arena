@@ -43,6 +43,54 @@ function Apply-R13DriverAntiStall {
     }
 }
 
+function Apply-R13PlatformTuning {
+    # Access/speed-first platform tuning restored from the 2022 original:
+    # clear the legacy fixed AFD/Tcpip window buffers (autotuning + BBR2 own
+    # the window now), unthrottle MMCSS network scheduling, zero negative-DNS
+    # cache lifetimes, and pin the NIC interrupt (MSI affinity, high priority).
+    # Every write is individually guarded; the backup bundle already exports
+    # these keys (.reg) before Apply, and Restore -RestoreImportedRegistry
+    # reverts them. Benchmark PLATFORM-TUNING verifies the end state daily.
+    Write-R13Log 'ACT' 'Applying platform tuning (AFD/Tcpip buffers cleared, MMCSS unthrottled, Dnscache zeros, IRQ affinity)'
+    $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
+    $tcpPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters'
+    $mmPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+    $dnsPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters'
+    foreach ($kv in @(@($afdPath,'DefaultReceiveWindow'), @($afdPath,'DefaultSendWindow'),
+                      @($tcpPath,'GlobalMaxTcpWindowSize'), @($tcpPath,'TcpWindowSize'), @($tcpPath,'Tcp1323Opts'))) {
+        try { Remove-ItemProperty -Path $kv[0] -Name $kv[1] -ErrorAction Stop; Write-R13Log 'OK' ("Removed legacy buffer " + $kv[1]) }
+        catch { Write-R13Log 'SKIP' ("Remove " + $kv[1] + " skipped (absent or denied)") }
+    }
+    $sets = @(
+        @($afdPath, 'DynamicSendBufferDisable', [int]0),
+        @($afdPath, 'FastSendDatagramThreshold', [int]1500),
+        @($dnsPath, 'MaxNegativeCacheTtl', [int]0),
+        @($dnsPath, 'NetFailureCacheTime', [int]0)
+    )
+    foreach ($s in $sets) {
+        try {
+            New-ItemProperty -Path $s[0] -Name $s[1] -PropertyType DWord -Value $s[2] -Force -ErrorAction Stop | Out-Null
+            Write-R13Log 'OK' ("Set " + $s[1] + " = " + $s[2])
+        } catch { Write-R13Log 'WARN' ("Set " + $s[1] + " failed: " + $_.Exception.Message) }
+    }
+    try {
+        New-ItemProperty -Path $mmPath -Name 'NetworkThrottlingIndex' -PropertyType DWord -Value ([uint32]4294967295) -Force -ErrorAction Stop | Out-Null
+        Write-R13Log 'OK' 'MMCSS NetworkThrottlingIndex = 0xFFFFFFFF (unthrottled)'
+    } catch { Write-R13Log 'WARN' ("MMCSS NTI set failed: " + $_.Exception.Message) }
+    # MSI IRQ affinity: NIC interrupts high-priority on the 5850U's core set.
+    try {
+        $nic = Get-R13Nic
+        if ($null -ne $nic -and $nic.PnPDeviceID) {
+            $affPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
+            New-Item -Path $affPath -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -Path $affPath -Name 'DevicePolicy' -PropertyType DWord -Value 4 -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -Path $affPath -Name 'DevicePriority' -PropertyType DWord -Value 3 -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -Path $affPath -Name 'AssignmentSetOverride' -PropertyType Binary -Value ([byte[]](0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00)) -Force -ErrorAction Stop | Out-Null
+            Write-R13Log 'OK' 'MSI IRQ affinity set (DevicePriority=3 High, core-set override)'
+        } else { Write-R13Log 'WARN' 'IRQ affinity skipped: NIC PnPDeviceID unavailable.' }
+    } catch { Write-R13Log 'WARN' ("IRQ affinity skipped: " + $_.Exception.Message) }
+}
+
 function Apply-R13TcpStack {
     Write-R13Log 'ACT' 'Applying TCP global set (matches audited live state; idempotent)'
     $r = Invoke-R13Native 'netsh.exe' 'int tcp set global autotuninglevel=normal ecncapability=disabled timestamps=enabled initialrto=1000 hystart=disabled prr=enabled pacingprofile=always rsc=disabled'
@@ -136,6 +184,7 @@ function Invoke-R13ApplyProfile {
     $backupDir = Export-R13Backup "before-Apply$ProfileName"
     Apply-R13CommonAdvanced $ProfileName
     Apply-R13DriverAntiStall
+    Apply-R13PlatformTuning
     Apply-R13TcpStack
     Apply-R13DnsDoh
     Apply-R13MtuProbed
@@ -222,13 +271,14 @@ function Invoke-R13Restore {
 
 function Invoke-R13Uninstall {
     # One-shot ship-and-forget undo: stop watcher task, restore recorded values.
-    # Deliberately does NOT touch C:\NetForge (the companion tray daemon is a
-    # separate install with its own Uninstall-NetForge.cmd) and does NOT delete
-    # backup bundles - those are the user's restore history.
+    # Removes Reach13's own tasks (watcher, daily benchmark, daemon autostart).
+    # Never deletes C:\NetForge\NetForge.exe or its config, and never deletes
+    # backup bundles - those are the user's restore history / access daemon.
     Assert-R13Admin 'Uninstall'
     Write-R13Log 'ACT' 'UNINSTALL: removing watcher + daily-benchmark tasks, then restoring recorded values...'
     try { Uninstall-R13WatcherTask } catch { Write-R13Log 'WARN' ("Watcher task removal: " + $_.Exception.Message) }
     try { Uninstall-R13BenchmarkTask } catch { Write-R13Log 'WARN' ("Benchmark task removal: " + $_.Exception.Message) }
+    try { Uninstall-R13DaemonTask } catch { Write-R13Log 'WARN' ("Daemon task removal: " + $_.Exception.Message) }
     Invoke-R13Restore
     Write-R13Log 'OK' 'Uninstall complete. Backups retained under the Backup root; reboot once to latch adapter values.'
 }

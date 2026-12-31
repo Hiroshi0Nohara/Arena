@@ -46,6 +46,8 @@ switch ($Mode) {
     'UninstallWatcherTask'   { Uninstall-R13WatcherTask }
     'Uninstall'              { Invoke-R13Uninstall }
     'Benchmark'              { Invoke-R13Benchmark | Out-Null }
+    'DaemonStatus'           { Invoke-R13DaemonStatus | Out-Null }
+    'InstallDaemonTask'      { Install-R13DaemonTask }
     'InstallBenchmarkTask'   { Install-R13BenchmarkTask }
     'UninstallBenchmarkTask' { Uninstall-R13BenchmarkTask }
 }

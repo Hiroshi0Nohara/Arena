@@ -8,7 +8,7 @@
 # ============================================================================
 [CmdletBinding()]
 param(
-    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall','Benchmark','InstallBenchmarkTask','UninstallBenchmarkTask')]
+    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall','Benchmark','InstallBenchmarkTask','UninstallBenchmarkTask','DaemonStatus','InstallDaemonTask')]
     [string]$Mode = 'Audit',
     [string]$NicName = 'Wi-Fi',
     [string]$BackupPath = '',
@@ -20,7 +20,7 @@ param(
     [switch]$Remediate
 )
 
-$script:ReleaseVersion = '1.2.0'
+$script:ReleaseVersion = '1.3.0'
 $script:BenchmarkFailed = $false
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'
@@ -29,7 +29,7 @@ $script:BaseFallback   = $false
 $script:KnownLatestDriver = '2024.10.231.0'
 $script:AltDriverBranch   = '2024.0.8.x'
 $script:TaskName       = 'NetForgeReach13Watch'
-$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall','InstallBenchmarkTask','UninstallBenchmarkTask')
+$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall','InstallBenchmarkTask','UninstallBenchmarkTask','InstallDaemonTask')
 
 # powercfg GUIDs (Wireless Adapter Settings / Power Saving Mode) - verified contract
 $script:WirelessSubgroup = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
@@ -52,13 +52,27 @@ $script:DohTemplates = @{
 # ASPM deep states + firmware LPS cause "firmware failed to leave lps state"
 # stalls on battery for this exact chip family. Battery saving is taken from
 # display/brightness/powercfg instead (see Lecture profile), not from radio stalls.
+# PRIORITY ORDER (user-stated, binding): (1) exhaustive access - no IP ban,
+# no DNS block, no banned-page wall; (2) maximum speed plugged-in (solar,
+# power cost irrelevant); (3) reliable 6h battery lecture. Safety/privacy/
+# protection are explicitly NOT priorities. Backup + read-back exist only so
+# aggressive tuning stays reversible (anti-breakage), never as safety gating.
 $script:AntiStallReg = @{
     'bFwCtrlLPS'     = 0
     'bLeisurePs'     = 0
     'bLowPowerEnable' = 0
+    'bLPS_PG_En'     = 0
+    'bLPSTuningEnable' = 0
     'Scan_IPSEnable' = 0
     'PciASPM'        = 0
     'L1Support'      = 0
     'L1OffSupport'   = 0
     'ClkReqSupport'  = 0
+    'UseCoalesce'    = 0
+    '*WdiRscIPv4'    = 0
+    '*WdiRscIPv6'    = 0
+    'RxReorder_PendTime' = 40
 }
+$script:DaemonExe = 'C:\NetForge\NetForge.exe'
+$script:DaemonTaskName = 'NetForge_GoldMaster'
+$script:DaemonHealthUrl = 'http://127.0.0.1:18080/health'

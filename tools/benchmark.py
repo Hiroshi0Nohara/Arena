@@ -34,6 +34,7 @@ STOCK = {
     "doh": False,
     "congestion": "CUBIC",
     "mtu": 1500,
+    "platform_tuning": False,
     "preferband": "2.4G first",
     "daily_selfcheck": False,
 }
@@ -48,6 +49,7 @@ REACH13 = {
     "doh": True,
     "congestion": "BBR2",
     "mtu": 1486,
+    "platform_tuning": True,
     "preferband": "dynamic",
     "daily_selfcheck": True,
 }
@@ -135,6 +137,10 @@ def compare(scenario_name):
 
     # mtu: probed path MTU beats blind stock 1500 only when path < 1500.
     factors["mtu"] = "win" if reach["mtu"] != base["mtu"] else "tie"
+
+    # platform: restored 2022 aggressive tuning (AFD FastSend, MMCSS unthrottle,
+    # Dnscache zeros, IRQ affinity) vs stock legacy buffers/throttling.
+    factors["platform"] = "win" if (reach.get("platform_tuning") and not base.get("platform_tuning")) else "tie"
 
     # detection: daily self-check exists only in Reach13.
     factors["detection"] = "win" if reach["daily_selfcheck"] else "tie"

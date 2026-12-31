@@ -1,6 +1,6 @@
 # NetForge-Reach13.ps1 - BUILT FILE, do not edit directly.
-# Source modules: src/ps/00-Header.ps1 .. 07-Dispatch.ps1 via tools/build_ps1.py
-# 00-Header.ps1 sha256:86fd6f229ad0cb1f | 01-Util.ps1 sha256:ee0ffff66552297b | 02-Audit.ps1 sha256:d33089594af59fdf | 03-Profiles.ps1 sha256:bf0b07161f5467dd | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:33f4df70eba9ebcb | 06-Benchmark.ps1 sha256:1669801eae6b68c5 | 07-Dispatch.ps1 sha256:dc0a11211060d058
+# Source modules: src/ps/00-Header.ps1 .. 08-Daemon.ps1 + 07-Dispatch.ps1 via tools/build_ps1.py
+# 00-Header.ps1 sha256:83970d248b3d02df | 01-Util.ps1 sha256:ee0ffff66552297b | 02-Audit.ps1 sha256:d33089594af59fdf | 03-Profiles.ps1 sha256:9f01fb23fbee4545 | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:33f4df70eba9ebcb | 06-Benchmark.ps1 sha256:12822565da64de47 | 08-Daemon.ps1 sha256:1bf145596be09686 | 07-Dispatch.ps1 sha256:6b9cbf5b9c81c8ea
 # ============================================================================
 # NetForge-Reach13 - true-nature upgrade of the 2022 NetForge PS1 installer
 # Target : Windows 11 Pro 26H2 (26300.10251) | HP EliteBook 845 G8 (5850U)
@@ -11,7 +11,7 @@
 # ============================================================================
 [CmdletBinding()]
 param(
-    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall','Benchmark','InstallBenchmarkTask','UninstallBenchmarkTask')]
+    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall','Benchmark','InstallBenchmarkTask','UninstallBenchmarkTask','DaemonStatus','InstallDaemonTask')]
     [string]$Mode = 'Audit',
     [string]$NicName = 'Wi-Fi',
     [string]$BackupPath = '',
@@ -23,7 +23,7 @@ param(
     [switch]$Remediate
 )
 
-$script:ReleaseVersion = '1.2.0'
+$script:ReleaseVersion = '1.3.0'
 $script:BenchmarkFailed = $false
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'
@@ -32,7 +32,7 @@ $script:BaseFallback   = $false
 $script:KnownLatestDriver = '2024.10.231.0'
 $script:AltDriverBranch   = '2024.0.8.x'
 $script:TaskName       = 'NetForgeReach13Watch'
-$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall','InstallBenchmarkTask','UninstallBenchmarkTask')
+$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall','InstallBenchmarkTask','UninstallBenchmarkTask','InstallDaemonTask')
 
 # powercfg GUIDs (Wireless Adapter Settings / Power Saving Mode) - verified contract
 $script:WirelessSubgroup = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
@@ -55,16 +55,30 @@ $script:DohTemplates = @{
 # ASPM deep states + firmware LPS cause "firmware failed to leave lps state"
 # stalls on battery for this exact chip family. Battery saving is taken from
 # display/brightness/powercfg instead (see Lecture profile), not from radio stalls.
+# PRIORITY ORDER (user-stated, binding): (1) exhaustive access - no IP ban,
+# no DNS block, no banned-page wall; (2) maximum speed plugged-in (solar,
+# power cost irrelevant); (3) reliable 6h battery lecture. Safety/privacy/
+# protection are explicitly NOT priorities. Backup + read-back exist only so
+# aggressive tuning stays reversible (anti-breakage), never as safety gating.
 $script:AntiStallReg = @{
     'bFwCtrlLPS'     = 0
     'bLeisurePs'     = 0
     'bLowPowerEnable' = 0
+    'bLPS_PG_En'     = 0
+    'bLPSTuningEnable' = 0
     'Scan_IPSEnable' = 0
     'PciASPM'        = 0
     'L1Support'      = 0
     'L1OffSupport'   = 0
     'ClkReqSupport'  = 0
+    'UseCoalesce'    = 0
+    '*WdiRscIPv4'    = 0
+    '*WdiRscIPv6'    = 0
+    'RxReorder_PendTime' = 40
 }
+$script:DaemonExe = 'C:\NetForge\NetForge.exe'
+$script:DaemonTaskName = 'NetForge_GoldMaster'
+$script:DaemonHealthUrl = 'http://127.0.0.1:18080/health'
 # ----------------------------------------------------------------------------
 # 01-Util.ps1 - logging, native runner, backup, NIC helpers, powercfg helpers
 # ----------------------------------------------------------------------------
@@ -587,6 +601,54 @@ function Apply-R13DriverAntiStall {
     }
 }
 
+function Apply-R13PlatformTuning {
+    # Access/speed-first platform tuning restored from the 2022 original:
+    # clear the legacy fixed AFD/Tcpip window buffers (autotuning + BBR2 own
+    # the window now), unthrottle MMCSS network scheduling, zero negative-DNS
+    # cache lifetimes, and pin the NIC interrupt (MSI affinity, high priority).
+    # Every write is individually guarded; the backup bundle already exports
+    # these keys (.reg) before Apply, and Restore -RestoreImportedRegistry
+    # reverts them. Benchmark PLATFORM-TUNING verifies the end state daily.
+    Write-R13Log 'ACT' 'Applying platform tuning (AFD/Tcpip buffers cleared, MMCSS unthrottled, Dnscache zeros, IRQ affinity)'
+    $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
+    $tcpPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters'
+    $mmPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+    $dnsPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters'
+    foreach ($kv in @(@($afdPath,'DefaultReceiveWindow'), @($afdPath,'DefaultSendWindow'),
+                      @($tcpPath,'GlobalMaxTcpWindowSize'), @($tcpPath,'TcpWindowSize'), @($tcpPath,'Tcp1323Opts'))) {
+        try { Remove-ItemProperty -Path $kv[0] -Name $kv[1] -ErrorAction Stop; Write-R13Log 'OK' ("Removed legacy buffer " + $kv[1]) }
+        catch { Write-R13Log 'SKIP' ("Remove " + $kv[1] + " skipped (absent or denied)") }
+    }
+    $sets = @(
+        @($afdPath, 'DynamicSendBufferDisable', [int]0),
+        @($afdPath, 'FastSendDatagramThreshold', [int]1500),
+        @($dnsPath, 'MaxNegativeCacheTtl', [int]0),
+        @($dnsPath, 'NetFailureCacheTime', [int]0)
+    )
+    foreach ($s in $sets) {
+        try {
+            New-ItemProperty -Path $s[0] -Name $s[1] -PropertyType DWord -Value $s[2] -Force -ErrorAction Stop | Out-Null
+            Write-R13Log 'OK' ("Set " + $s[1] + " = " + $s[2])
+        } catch { Write-R13Log 'WARN' ("Set " + $s[1] + " failed: " + $_.Exception.Message) }
+    }
+    try {
+        New-ItemProperty -Path $mmPath -Name 'NetworkThrottlingIndex' -PropertyType DWord -Value ([uint32]4294967295) -Force -ErrorAction Stop | Out-Null
+        Write-R13Log 'OK' 'MMCSS NetworkThrottlingIndex = 0xFFFFFFFF (unthrottled)'
+    } catch { Write-R13Log 'WARN' ("MMCSS NTI set failed: " + $_.Exception.Message) }
+    # MSI IRQ affinity: NIC interrupts high-priority on the 5850U's core set.
+    try {
+        $nic = Get-R13Nic
+        if ($null -ne $nic -and $nic.PnPDeviceID) {
+            $affPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
+            New-Item -Path $affPath -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -Path $affPath -Name 'DevicePolicy' -PropertyType DWord -Value 4 -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -Path $affPath -Name 'DevicePriority' -PropertyType DWord -Value 3 -Force -ErrorAction Stop | Out-Null
+            New-ItemProperty -Path $affPath -Name 'AssignmentSetOverride' -PropertyType Binary -Value ([byte[]](0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00)) -Force -ErrorAction Stop | Out-Null
+            Write-R13Log 'OK' 'MSI IRQ affinity set (DevicePriority=3 High, core-set override)'
+        } else { Write-R13Log 'WARN' 'IRQ affinity skipped: NIC PnPDeviceID unavailable.' }
+    } catch { Write-R13Log 'WARN' ("IRQ affinity skipped: " + $_.Exception.Message) }
+}
+
 function Apply-R13TcpStack {
     Write-R13Log 'ACT' 'Applying TCP global set (matches audited live state; idempotent)'
     $r = Invoke-R13Native 'netsh.exe' 'int tcp set global autotuninglevel=normal ecncapability=disabled timestamps=enabled initialrto=1000 hystart=disabled prr=enabled pacingprofile=always rsc=disabled'
@@ -680,6 +742,7 @@ function Invoke-R13ApplyProfile {
     $backupDir = Export-R13Backup "before-Apply$ProfileName"
     Apply-R13CommonAdvanced $ProfileName
     Apply-R13DriverAntiStall
+    Apply-R13PlatformTuning
     Apply-R13TcpStack
     Apply-R13DnsDoh
     Apply-R13MtuProbed
@@ -766,13 +829,14 @@ function Invoke-R13Restore {
 
 function Invoke-R13Uninstall {
     # One-shot ship-and-forget undo: stop watcher task, restore recorded values.
-    # Deliberately does NOT touch C:\NetForge (the companion tray daemon is a
-    # separate install with its own Uninstall-NetForge.cmd) and does NOT delete
-    # backup bundles - those are the user's restore history.
+    # Removes Reach13's own tasks (watcher, daily benchmark, daemon autostart).
+    # Never deletes C:\NetForge\NetForge.exe or its config, and never deletes
+    # backup bundles - those are the user's restore history / access daemon.
     Assert-R13Admin 'Uninstall'
     Write-R13Log 'ACT' 'UNINSTALL: removing watcher + daily-benchmark tasks, then restoring recorded values...'
     try { Uninstall-R13WatcherTask } catch { Write-R13Log 'WARN' ("Watcher task removal: " + $_.Exception.Message) }
     try { Uninstall-R13BenchmarkTask } catch { Write-R13Log 'WARN' ("Benchmark task removal: " + $_.Exception.Message) }
+    try { Uninstall-R13DaemonTask } catch { Write-R13Log 'WARN' ("Daemon task removal: " + $_.Exception.Message) }
     Invoke-R13Restore
     Write-R13Log 'OK' 'Uninstall complete. Backups retained under the Backup root; reboot once to latch adapter values.'
 }
@@ -1079,6 +1143,21 @@ function Invoke-R13Benchmark {
     if ($drvOld) { Add-Check 'DRIVER' 'WARN' "driver $($drv.Version) < known latest $($script:KnownLatestDriver); update manually from HP" 'same driver (tie)' }
     else { Add-Check 'DRIVER' 'PASS' "driver $($drv.Version)" 'same driver (tie)' }
 
+$platBad = @()
+    $afdFast = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters' -Name 'FastSendDatagramThreshold' -ErrorAction SilentlyContinue).FastSendDatagramThreshold
+    if ($null -eq $afdFast -or [int]$afdFast -ne 1500) { $platBad += 'FastSendDatagramThreshold' }
+    $nti = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name 'NetworkThrottlingIndex' -ErrorAction SilentlyContinue).NetworkThrottlingIndex
+    if ($null -eq $nti -or [uint32]$nti -ne [uint32]4294967295) { $platBad += 'NetworkThrottlingIndex' }
+    $negTtl = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters' -Name 'MaxNegativeCacheTtl' -ErrorAction SilentlyContinue).MaxNegativeCacheTtl
+    if ($null -eq $negTtl -or [int]$negTtl -ne 0) { $platBad += 'MaxNegativeCacheTtl' }
+    if ($badRegs.Count -eq 0 -and $platBad.Count -eq 0) { Add-Check 'PLATFORM-TUNING' 'PASS' 'AFD FastSend=1500, MMCSS NTI=max, Dnscache negative TTL=0, anti-stall regs 0' 'stock legacy buffers + MMCSS throttle' }
+    elseif ($badRegs.Count -gt 0 -or $platBad.Count -gt 0) { Add-Check 'PLATFORM-TUNING' 'FAIL' ("missing/wrong: " + (($badRegs + $platBad) -join ', ')) 'stock legacy buffers + MMCSS throttle' }
+
+    $st = Get-R13DaemonStatus
+    if ($st.health_ok) { Add-Check 'DAEMON' 'PASS' ("access daemon healthy on 127.0.0.1:18080" + $(if ($st.health) { ": " + $st.health } else { '' })) 'no proxy/DPI/SSTP layer (SNI/IP blocks win)' }
+    elseif ($st.exe_exists) { Add-Check 'DAEMON' 'FAIL' ("daemon exe present but not healthy (running={0} task={1}) - access layer DOWN" -f $st.process_running, $st.task_installed) 'no proxy/DPI/SSTP layer (SNI/IP blocks win)' }
+    else { Add-Check 'DAEMON' 'WARN' ('access daemon not installed at ' + $script:DaemonExe + ' - run 2022 installer once, then InstallDaemonTask') 'no proxy/DPI/SSTP layer (SNI/IP blocks win)' }
+
     $fails = @($checks | Where-Object { $_['result'] -eq 'FAIL' }).Count
     $warns = @($checks | Where-Object { $_['result'] -eq 'WARN' }).Count
     $verdict = $(if ($script:BenchmarkFailed) { 'FAIL' } else { 'PASS' })
@@ -1097,9 +1176,12 @@ function Invoke-R13Benchmark {
             $prof = $(if ($band -match '5') { 'Office' } else { 'Home' })
             Write-R13Log 'ACT' "REMEDIATE: AC power - full re-apply of $prof profile (backup-first inside)"
             Invoke-R13ApplyProfile $prof | Out-Null
+            Write-R13Log 'ACT' 'REMEDIATE: ensuring access daemon is up (priority #1 - proxy/DPI/SSTP layer)'
+            [void](Ensure-R13DaemonRunning)
         } else {
-            Write-R13Log 'ACT' 'REMEDIATE: on battery - fixing power indexes only (no adapter restart mid-lecture); full apply deferred to AC'
+            Write-R13Log 'ACT' 'REMEDIATE: on battery - fixing power indexes + platform tuning only (no adapter restart mid-lecture); full apply deferred to AC'
             Apply-R13PowerAcDcDefaults
+            Apply-R13PlatformTuning
         }
     }
     return $summary
@@ -1124,6 +1206,90 @@ function Uninstall-R13BenchmarkTask {
     Assert-R13Admin 'UninstallBenchmarkTask'
     Unregister-ScheduledTask -TaskName 'NetForgeReach13DailyBench' -Confirm:$false -ErrorAction SilentlyContinue
     Write-R13Log 'OK' "Scheduled task 'NetForgeReach13DailyBench' removed (if present)."
+}
+# ----------------------------------------------------------------------------
+# 08-Daemon.ps1 - access-daemon care (priority #1: exhaustive access).
+# The 2022 original's C# tray daemon (local proxy 127.0.0.1:18080, per-domain
+# routing, DPI-split, auto-SSTP) is the layer that defeats SNI/IP-level and
+# WAF blocks DoH alone cannot. Reach13 does not contain that exe; it MANAGES
+# the user's existing install: status probe, autostart task (logon, Highest,
+# auto-restart like the original installer), and daily-benchmark health check
+# with AC auto-start remediation. If the exe is absent, everything degrades to
+# one explicit WARN naming the exact fix (run the 2022 installer once).
+# ----------------------------------------------------------------------------
+
+function Get-R13DaemonStatus {
+    $exeExists = Test-Path $script:DaemonExe -ErrorAction SilentlyContinue
+    $proc = Get-Process -Name 'NetForge' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $task = Get-ScheduledTask -TaskName $script:DaemonTaskName -ErrorAction SilentlyContinue
+    $health = ''
+    $healthOk = $false
+    try {
+        $resp = Invoke-WebRequest -Uri $script:DaemonHealthUrl -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+        if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300) {
+            $healthOk = $true
+            $health = [string]$resp.Content
+            if ($health.Length -gt 120) { $health = $health.Substring(0, 120) }
+        }
+    } catch { $health = '' }
+    return [ordered]@{
+        exe_path = $script:DaemonExe; exe_exists = [bool]$exeExists
+        process_running = ($null -ne $proc); pid = $(if ($null -ne $proc) { [int]$proc.Id } else { 0 })
+        task_installed = ($null -ne $task)
+        health_ok = $healthOk; health = $health
+    }
+}
+
+function Install-R13DaemonTask {
+    Assert-R13Admin 'InstallDaemonTask'
+    if (-not (Test-Path $script:DaemonExe)) {
+        Write-R13Log 'WARN' ("Access daemon exe not found at " + $script:DaemonExe + ". Run the original 2022 NetForge installer once to create it; Reach13 then manages its autostart + health daily. Stack tuning (ApplyHome/Office, DoH, BBR2) already applies without it.")
+        return
+    }
+    Unregister-ScheduledTask -TaskName $script:DaemonTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    $action = New-ScheduledTaskAction -Execute $script:DaemonExe -WorkingDirectory (Split-Path $script:DaemonExe -Parent)
+    $trigLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $script:DaemonTaskName -Action $action -Trigger $trigLogon -Principal $principal -Settings $settings -Force | Out-Null
+    Write-R13Log 'OK' ("Daemon autostart task '" + $script:DaemonTaskName + "' installed (logon, Highest, restart x999).")
+    Ensure-R13DaemonRunning
+}
+
+function Uninstall-R13DaemonTask {
+    Assert-R13Admin 'UninstallDaemonTask'
+    Unregister-ScheduledTask -TaskName $script:DaemonTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Write-R13Log 'OK' ("Daemon autostart task '" + $script:DaemonTaskName + "' removed (if present). NetForge.exe itself is left untouched.")
+}
+
+function Ensure-R13DaemonRunning {
+    $st = Get-R13DaemonStatus
+    if ($st.health_ok) { Write-R13Log 'OK' ("Access daemon healthy: " + $st.health); return $true }
+    if (-not $st.exe_exists) {
+        Write-R13Log 'WARN' ("Access daemon exe missing at " + $script:DaemonExe + "; cannot auto-start. Run the 2022 installer once.")
+        return $false
+    }
+    if ($st.task_installed) {
+        Write-R13Log 'ACT' ("Starting access daemon via task '" + $script:DaemonTaskName + "'...")
+        try { Start-ScheduledTask -TaskName $script:DaemonTaskName -ErrorAction Stop } catch { Write-R13Log 'WARN' ("Task start failed: " + $_.Exception.Message) }
+    } else {
+        Write-R13Log 'ACT' ("Starting access daemon directly: " + $script:DaemonExe)
+        try { Start-Process -FilePath $script:DaemonExe -WindowStyle Hidden -ErrorAction Stop } catch { Write-R13Log 'WARN' ("Daemon start failed: " + $_.Exception.Message) }
+    }
+    Start-Sleep -Seconds 3
+    $st2 = Get-R13DaemonStatus
+    if ($st2.health_ok) { Write-R13Log 'OK' ("Access daemon healthy after start: " + $st2.health); return $true }
+    Write-R13Log 'WARN' 'Access daemon still not answering on 127.0.0.1:18080 after start attempt (check tray icon / C:\NetForge logs).'
+    return $false
+}
+
+function Invoke-R13DaemonStatus {
+    $st = Get-R13DaemonStatus
+    Write-R13Log 'ACT' ("DAEMON exe={0} exists={1} running={2} pid={3} task={4} health_ok={5} health='{6}'" -f $st.exe_path, $st.exe_exists, $st.process_running, $st.pid, $st.task_installed, $st.health_ok, $st.health)
+    if (-not $st.exe_exists) { Write-R13Log 'WARN' 'No access daemon installed. DNS-level blocks are handled by DoH; SNI/IP/WAF blocks need the daemon - run the 2022 installer once, then InstallDaemonTask.' }
+    elseif (-not $st.health_ok) { Write-R13Log 'WARN' 'Daemon exe present but not healthy on 127.0.0.1:18080. Run InstallDaemonTask (admin) to autostart + start it now.' }
+    else { Write-R13Log 'OK' 'Access daemon healthy - proxy/DPI-split/SSTP layer is live.' }
+    return $st
 }
 # ----------------------------------------------------------------------------
 # 07-Dispatch.ps1 - elevation relaunch + mode dispatch (LAST module by design:
@@ -1173,6 +1339,8 @@ switch ($Mode) {
     'UninstallWatcherTask'   { Uninstall-R13WatcherTask }
     'Uninstall'              { Invoke-R13Uninstall }
     'Benchmark'              { Invoke-R13Benchmark | Out-Null }
+    'DaemonStatus'           { Invoke-R13DaemonStatus | Out-Null }
+    'InstallDaemonTask'      { Install-R13DaemonTask }
     'InstallBenchmarkTask'   { Install-R13BenchmarkTask }
     'UninstallBenchmarkTask' { Uninstall-R13BenchmarkTask }
 }

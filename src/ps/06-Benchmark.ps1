@@ -163,6 +163,21 @@ function Invoke-R13Benchmark {
     if ($drvOld) { Add-Check 'DRIVER' 'WARN' "driver $($drv.Version) < known latest $($script:KnownLatestDriver); update manually from HP" 'same driver (tie)' }
     else { Add-Check 'DRIVER' 'PASS' "driver $($drv.Version)" 'same driver (tie)' }
 
+$platBad = @()
+    $afdFast = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters' -Name 'FastSendDatagramThreshold' -ErrorAction SilentlyContinue).FastSendDatagramThreshold
+    if ($null -eq $afdFast -or [int]$afdFast -ne 1500) { $platBad += 'FastSendDatagramThreshold' }
+    $nti = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name 'NetworkThrottlingIndex' -ErrorAction SilentlyContinue).NetworkThrottlingIndex
+    if ($null -eq $nti -or [uint32]$nti -ne [uint32]4294967295) { $platBad += 'NetworkThrottlingIndex' }
+    $negTtl = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters' -Name 'MaxNegativeCacheTtl' -ErrorAction SilentlyContinue).MaxNegativeCacheTtl
+    if ($null -eq $negTtl -or [int]$negTtl -ne 0) { $platBad += 'MaxNegativeCacheTtl' }
+    if ($badRegs.Count -eq 0 -and $platBad.Count -eq 0) { Add-Check 'PLATFORM-TUNING' 'PASS' 'AFD FastSend=1500, MMCSS NTI=max, Dnscache negative TTL=0, anti-stall regs 0' 'stock legacy buffers + MMCSS throttle' }
+    elseif ($badRegs.Count -gt 0 -or $platBad.Count -gt 0) { Add-Check 'PLATFORM-TUNING' 'FAIL' ("missing/wrong: " + (($badRegs + $platBad) -join ', ')) 'stock legacy buffers + MMCSS throttle' }
+
+    $st = Get-R13DaemonStatus
+    if ($st.health_ok) { Add-Check 'DAEMON' 'PASS' ("access daemon healthy on 127.0.0.1:18080" + $(if ($st.health) { ": " + $st.health } else { '' })) 'no proxy/DPI/SSTP layer (SNI/IP blocks win)' }
+    elseif ($st.exe_exists) { Add-Check 'DAEMON' 'FAIL' ("daemon exe present but not healthy (running={0} task={1}) - access layer DOWN" -f $st.process_running, $st.task_installed) 'no proxy/DPI/SSTP layer (SNI/IP blocks win)' }
+    else { Add-Check 'DAEMON' 'WARN' ('access daemon not installed at ' + $script:DaemonExe + ' - run 2022 installer once, then InstallDaemonTask') 'no proxy/DPI/SSTP layer (SNI/IP blocks win)' }
+
     $fails = @($checks | Where-Object { $_['result'] -eq 'FAIL' }).Count
     $warns = @($checks | Where-Object { $_['result'] -eq 'WARN' }).Count
     $verdict = $(if ($script:BenchmarkFailed) { 'FAIL' } else { 'PASS' })
@@ -181,9 +196,12 @@ function Invoke-R13Benchmark {
             $prof = $(if ($band -match '5') { 'Office' } else { 'Home' })
             Write-R13Log 'ACT' "REMEDIATE: AC power - full re-apply of $prof profile (backup-first inside)"
             Invoke-R13ApplyProfile $prof | Out-Null
+            Write-R13Log 'ACT' 'REMEDIATE: ensuring access daemon is up (priority #1 - proxy/DPI/SSTP layer)'
+            [void](Ensure-R13DaemonRunning)
         } else {
-            Write-R13Log 'ACT' 'REMEDIATE: on battery - fixing power indexes only (no adapter restart mid-lecture); full apply deferred to AC'
+            Write-R13Log 'ACT' 'REMEDIATE: on battery - fixing power indexes + platform tuning only (no adapter restart mid-lecture); full apply deferred to AC'
             Apply-R13PowerAcDcDefaults
+            Apply-R13PlatformTuning
         }
     }
     return $summary

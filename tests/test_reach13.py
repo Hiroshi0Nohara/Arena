@@ -133,6 +133,14 @@ class PowerShellContractTests(unittest.TestCase):
             "BENCHMARK",
             "bufferbloat",
             "-Remediate",
+            "FastSendDatagramThreshold",
+            "NetworkThrottlingIndex",
+            "MaxNegativeCacheTtl",
+            "RxReorder_PendTime",
+            "127.0.0.1:18080/health",
+            "NetForge_GoldMaster",
+            "InstallDaemonTask",
+            "'DaemonStatus'",
         ]:
             self.assertIn(token, self.text)
 

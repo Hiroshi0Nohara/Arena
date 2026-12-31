@@ -167,6 +167,30 @@
       "evidence": "InstallBenchmarkTask daily 09:00+logon -Remediate AC-guarded (battery: power-only, no mid-lecture restart); dist zip v1.2.0 + manifest hashes verified; final gatekeeper rerun next",
       "updated_utc": "2026-12-31T21:14:10Z",
       "evidence_sha256": "1913e3f18216"
+    },
+    {
+      "id": "T14_ACCESS_TUNING_RESTORE",
+      "title": "Access-first tuning restore: AFD/Tcpip deletions+FastSend1500, MMCSS NTI max, Dnscache zeros, extra rtw88 keys, MSI IRQ affinity; priority order rewritten in docs",
+      "status": "verified",
+      "blockedBy": [
+        "T13_DAILY_SELFCHECK"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "Apply-R13PlatformTuning in 03 (AFD deletions+FastSend1500, Tcpip deletions, MMCSS NTI=0xFFFFFFFF, Dnscache zeros, MSI IRQ affinity) + AntiStallReg 8->14 keys; benchmark PLATFORM-TUNING check; PARSE_OK 10 files; 34 tests OK",
+      "updated_utc": "2026-12-31T21:29:34Z",
+      "evidence_sha256": "a9dd32e2883c"
+    },
+    {
+      "id": "T15_DAEMON_CARE",
+      "title": "Access daemon care: DaemonStatus/InstallDaemonTask for existing NetForge.exe 127.0.0.1:18080, benchmark DAEMON check + AC auto-start, v1.3.0 package + cold gatekeeper",
+      "status": "verified",
+      "blockedBy": [
+        "T14_ACCESS_TUNING_RESTORE"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "08-Daemon.ps1 status/autostart/ensure-running + Benchmark DAEMON check + AC remediation auto-start; dist v1.3.0 zip sha256:9864fa77 manifest verified; cold gatekeeper GATE_PASS",
+      "updated_utc": "2026-12-31T21:29:38Z",
+      "evidence_sha256": "b6bb48ae05dd"
     }
   ]
 }
