@@ -63,3 +63,67 @@ Scoring per your instruction: **REACH 1–13** = how hard the source was to find
 | 31 | Cloudflare `__down?bytes=` endpoint can 429 under repeat pulls → benchmark single 5 MB daily burst, 429 = WARN-skip | 11 | C | cheat-sheets verification note + omarchy PR rate-limit report (SD-017) |
 | 32 | Win11 stock supplemental default is CUBIC (BBR2 opt-in); BBR2+loopbacklargemtu=enable can break loopback apps → WARN-only check, never auto-changed | 9 | C | Microsoft Learn netsh interface reference + Listary forum reports (SD-018) |
 | 33 | Fuzz sweep found real crashes in the offline audit mirror (None/non-dict sections, string battery Wh) — hardened with `_d()` guards; PS Audit equivalents already try/catch-guarded. 34 tests green incl. 365-day matrix | 13 | A | tests/test_benchmark.py this turn |
+
+## Downgrade audit — 2022 original vs Reach13 v1.2.0 (2026-12-31)
+
+Verdict: Reach13 is **not a strict superset**. It is a narrower, verifiable
+rebuild of the network-stack layer; the 2022 file additionally embeds a
+persistent C# access daemon. Where the original is stronger, Reach13 is
+honestly weaker:
+
+### Where 2022 is stronger (Reach13 downgrade/gap)
+- **Access daemon**: NetForge.exe tray daemon runs a local proxy
+  (127.0.0.1:18080, PAC file, WinINET guard) with per-domain learned routing
+  (DIRECT/BYPASS/DPI-SPLIT), WAF shadow probes, auto-SSTP split-tunnel
+  fallback with relay discovery, and secondary-NIC (phone/USB) isolation +
+  metric forcing. Reach13 has none of this layer — DoH defeats DNS blocks,
+  but SNI/IP-level blocks still stop traffic. Reach13 does not install,
+  manage, or health-check the existing C:\NetForge\NetForge.exe; it merely
+  leaves it untouched.
+- **One-click autonomous install**: original compiles the daemon with the
+  built-in csc.exe, tunes, installs an auto-start task (restart 999),
+  starts it, and prints a live health audit in one run. Reach13 needs
+  separate mode invocations, and its watcher/daily-benchmark tasks are opt-in.
+- **Continuous per-connection adaptation**: daemon reacts per connection and
+  on topology change in real time. Reach13 polls SSID/AC every 60 s and
+  benchmarks daily — drift can persist up to a day (logon trigger mitigates).
+- **Extra registry tuning dropped**: AFD buffer deletions
+  (DefaultReceiveWindow/GlobalMaxTcpWindowSize/Tcp1323Opts),
+  FastSendDatagramThreshold=1500, DynamicSendBufferDisable=0, MMCSS
+  NetworkThrottlingIndex=0xFFFFFFFF, Dnscache negative-cache zeros, MSI IRQ
+  affinity (DevicePriority=3, Core-6 AssignmentSetOverride), and 8 of the
+  16 rtw88 keys (bLPS_PG_En, bLPSTuningEnable, SAR table keys,
+  RxReorder_PendTime, UseCoalesce, *WdiRscIPv4/6). Reach13 sets 8 anti-stall
+  keys and relies on autotuning+BBR2 instead; some dropped values were
+  pre-existing on the user's machine from the original run, so the machine
+  may still carry them even though Reach13 does not re-apply them.
+- **In-PC dashboard/tray UI**: original exe serves 127.0.0.1:18080 dashboard
+  + tray menu. Reach13's dashboard.py is a repo-side mirror, not installed
+  on the PC; on-PC feedback is log + JSON files only.
+
+### Where Reach13 is stronger (original gap)
+- **DoH actually enabled** (netsh dnsclient templates + global doh=auto);
+  original set Cloudflare IPs as plain DNS only.
+- **Battery**: original powercfg touched AC indexes only, DC stayed stock
+  Medium/ASPM-on (the stall source). Reach13 sets DC wireless=1/ASPM=1 and
+  adds Lecture mode sized to the 53Wh 6h budget.
+- **Home/Office band profiles**: dynamic PreferBand by SSID/Band via watcher;
+  original used one global tuning.
+- **Safety/undo**: backup-first bundles with manifest + Restore + full
+  Uninstall mode; read-back verification of every applied value; valid-value
+  guarded advanced properties (original set blind with SilentlyContinue).
+- **Drift detection**: daily benchmark vs stock baseline with AC-guarded
+  auto-remediation; original had only a trivial /health endpoint.
+- **Ship hygiene**: auto-UAC relaunch, TEMP fallback if C:\ unwritable,
+  2 MB log rotation, exit codes, grammar-parse + 34-test suite, deterministic
+  release zip. Original was compile-or-die monolith PS+C# string.
+
+### Closing the gap (candidate Phase 4, not yet built)
+1. Re-add dropped registry tweaks as guarded, backed-up, read-back-verified
+   writes (AFD deletions, Dnscache zeros, MMCSS NTI, RxReorder_PendTime,
+   *WdiRsc) — low risk, no daemon needed.
+2. Benchmark-mode health check for the existing NetForge.exe daemon
+   (127.0.0.1:18080/health) with WARN-only reporting — coexist, don't duplicate.
+3. Optional opt-in mode to (re)install/manage the proxy/DPI/SSTP daemon
+   layer with explicit risk notes, since SNI/IP-block access is the one
+   REACH dimension where 2022 still beats Reach13 outright.
