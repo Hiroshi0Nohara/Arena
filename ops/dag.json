@@ -275,6 +275,18 @@
       "evidence": "8 fixes F1-F10 in 01/02/05/07/09 + header comment; 44 tests OK (6 regression tests); PARSE_OK 13 files; v1.5.1 zip sha256:cfb90773 manifest verified; cold gatekeeper GATE_PASS. Runtime on target still pending (SD-021).",
       "updated_utc": "2026-12-31T21:52:03Z",
       "evidence_sha256": "528cc2bb029e"
+    },
+    {
+      "id": "T23_MODERNIZE_HARDEN",
+      "title": "Modernize+harden: ruff check/format clean, pyproject.toml, threaded typed dashboard, GH Actions CI incl windows pwsh Audit execution, v1.5.2 package + gatekeeper",
+      "status": "verified",
+      "blockedBy": [
+        "T22_STATIC_BUG_HUNT_FIX"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "ruff 0.17.8 check+format clean (55 findings fixed: percent-format->f-strings, shebang exec bits, blind-except scoping via per-file ignores, SIM114); pyproject.toml (ruff lint select E,F,I,UP,B,SIM,RUF,PLW,BLE,EXE,FURB); dashboard typed+threading (already threading, now annotated, identical routes); .editorconfig; GH Actions ci.yml (ubuntu: ruff/build/parse/unittest; windows: real pwsh Parser API + PSScriptAnalyzer errors-only + Audit execution); YAML validated; 44 tests OK; v1.5.2 zip packaged",
+      "updated_utc": "2026-12-31T21:56:18Z",
+      "evidence_sha256": "7ac893a42b5f"
     }
   ]
 }

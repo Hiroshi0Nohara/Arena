@@ -5,6 +5,7 @@ Deterministic zip entry timestamps (2026-12-31) so rebuilds of unchanged
 inputs produce identical archives. Manifest records SHA-256 + size for the
 deliverable and each payload file. Stdlib only.
 """
+
 import hashlib
 import json
 import sys
@@ -12,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 FIXED_DATE = (2026, 12, 31, 0, 0, 0)
 PAYLOAD = [
     "NetForge-Reach13.ps1",
@@ -36,14 +37,14 @@ def sha256_file(p: Path) -> str:
 def main():
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    zip_name = "NetForge-Reach13-%s.zip" % VERSION
+    zip_name = f"NetForge-Reach13-{VERSION}.zip"
     zip_path = dist / zip_name
     files = []
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for rel in PAYLOAD:
             p = ROOT / rel
             if not p.exists():
-                print("missing payload: %s" % rel)
+                print(f"missing payload: {rel}")
                 return 1
             info = zipfile.ZipInfo(rel, date_time=FIXED_DATE)
             info.compress_type = zipfile.ZIP_DEFLATED
@@ -63,8 +64,8 @@ def main():
         "uninstall": "powershell -ExecutionPolicy Bypass -File .\\NetForge-Reach13.ps1 -Mode Uninstall",
     }
     (ROOT / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print("built %s (%d bytes, sha256:%s...)" % (zip_path, manifest["zip_bytes"], manifest["zip_sha256"][:16]))
-    print("manifest -> release-manifest.json (%d payload files)" % len(files))
+    print(f"built {zip_path} ({manifest['zip_bytes']} bytes, sha256:{manifest['zip_sha256'][:16]}...)")
+    print(f"manifest -> release-manifest.json ({len(files)} payload files)")
     return 0
 
 

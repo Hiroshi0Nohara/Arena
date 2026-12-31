@@ -7,6 +7,7 @@ driver collapse, S0 standby) and asserts Reach13 never loses a scored
 factor to the stock-Windows baseline, and wins where mechanisms evidence it.
 Also fuzzes the audit mirror with mutated snapshots (must never crash).
 """
+
 import copy
 import json
 import sys
@@ -53,8 +54,8 @@ class ScenarioMatrixTests(unittest.TestCase):
 
     def test_winupdate_reset_detected_not_won(self):
         f = B.compare("winupdate_reset")["factors"]
-        self.assertEqual(f["stall"], "tie")       # values reverted...
-        self.assertEqual(f["detection"], "win")   # ...but daily bench catches it
+        self.assertEqual(f["stall"], "tie")  # values reverted...
+        self.assertEqual(f["detection"], "win")  # ...but daily bench catches it
 
     def test_snapshot_dns_win(self):
         s = B.score_snapshot(load_fixture())
@@ -115,6 +116,7 @@ class DashboardBenchmarkTests(unittest.TestCase):
     def test_benchmark_endpoint_shape(self):
         sys.path.insert(0, str(ROOT / "tools"))
         import dashboard
+
         report = dashboard.build_benchmark()
         self.assertTrue(report["matrix_all_pass"])
         self.assertEqual(report["violations"], 0)

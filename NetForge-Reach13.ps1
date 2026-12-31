@@ -1,6 +1,6 @@
 # NetForge-Reach13.ps1 - BUILT FILE, do not edit directly.
 # Source modules: src/ps modules + embedded daemon C# (src/daemon/NetForge.cs) via tools/build_ps1.py via tools/build_ps1.py
-# 00-Header.ps1 sha256:516a27eb2de5ac5d | 01-Util.ps1 sha256:577676822370e013 | 02-Audit.ps1 sha256:9a26f716f250565f | 03-Profiles.ps1 sha256:bea00bd57b93290d | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:974b514485e6e00e | 06-Benchmark.ps1 sha256:ee8b3bf7dd060fe2 | 08-Daemon.ps1 sha256:1bf145596be09686 | 09-EbpfXdp.ps1 sha256:f6886400a98891ce | 10-DaemonEmbed.ps1 sha256:25846e05d6352b4d | 11-InstallAll.ps1 sha256:60356f7e4c6e4ecc | 07-Dispatch.ps1 sha256:c3e5157cce798368
+# 00-Header.ps1 sha256:8233e0b1e4e87708 | 01-Util.ps1 sha256:577676822370e013 | 02-Audit.ps1 sha256:9a26f716f250565f | 03-Profiles.ps1 sha256:bea00bd57b93290d | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:974b514485e6e00e | 06-Benchmark.ps1 sha256:ee8b3bf7dd060fe2 | 08-Daemon.ps1 sha256:1bf145596be09686 | 09-EbpfXdp.ps1 sha256:f6886400a98891ce | 10-DaemonEmbed.ps1 sha256:25846e05d6352b4d | 11-InstallAll.ps1 sha256:60356f7e4c6e4ecc | 07-Dispatch.ps1 sha256:c3e5157cce798368
 # ============================================================================
 # NetForge-Reach13 - true-nature upgrade of the 2022 NetForge PS1 installer
 # Target : Windows 11 Pro 26H2 (26300.10251) | HP EliteBook 845 G8 (5850U)
@@ -26,7 +26,7 @@ param(
     [switch]$SkipEbpfXdp
 )
 
-$script:ReleaseVersion = '1.5.1'
+$script:ReleaseVersion = '1.5.2'
 $script:BenchmarkFailed = $false
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'

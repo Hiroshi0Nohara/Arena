@@ -19,6 +19,7 @@ Saving) draws slightly more radio power than stock Medium(2); it buys
 stall-freedom, and battery budget is protected by display/brightness levers.
 Stdlib only.
 """
+
 import argparse
 import json
 import sys
@@ -110,7 +111,9 @@ def compare(scenario_name):
     if scenario_name == "winupdate_reset":
         factors["stall"] = "tie"
     elif sc.get("dc") or scenario_name == "s0_standby_overnight":
-        factors["stall"] = "win" if (reach["anti_stall"] and reach["dc_wireless"] <= 1 and reach["dc_aspm"] <= 1) else "tie"
+        factors["stall"] = (
+            "win" if (reach["anti_stall"] and reach["dc_wireless"] <= 1 and reach["dc_aspm"] <= 1) else "tie"
+        )
     else:
         factors["stall"] = "win" if reach["anti_stall"] else "tie"
 
@@ -127,9 +130,7 @@ def compare(scenario_name):
     # day: both plain, tie. Driver-collapse day: neither resolves reliably.
     if scenario_name == "isp_dns_block":
         factors["access"] = "win" if reach["doh"] else "tie"
-    elif sc.get("doh_down") or scenario_name == "driver_crash_branch":
-        factors["access"] = "tie"
-    elif scenario_name == "winupdate_reset":
+    elif sc.get("doh_down") or scenario_name == "driver_crash_branch" or scenario_name == "winupdate_reset":
         factors["access"] = "tie"
     else:
         factors["access"] = "win" if reach["doh"] else "tie"
@@ -163,8 +164,13 @@ def compare(scenario_name):
 
     wins = sum(1 for v in factors.values() if v == "win")
     losses = sum(1 for v in factors.values() if v == "lose")
-    return {"scenario": scenario_name, "factors": factors, "wins": wins, "losses": losses,
-            "verdict": "PASS" if losses == 0 else "FAIL"}
+    return {
+        "scenario": scenario_name,
+        "factors": factors,
+        "wins": wins,
+        "losses": losses,
+        "verdict": "PASS" if losses == 0 else "FAIL",
+    }
 
 
 def run_matrix(days=365):
@@ -177,16 +183,23 @@ def run_matrix(days=365):
         results.append(r)
         if r["losses"] > 0:
             violations.append((day, name, r))
-    return {"days": days, "conditions_per_day": 1, "unique_scenarios": names,
-            "scenario_verdicts": {n: compare(n) for n in names},
-            "violations": violations, "all_pass": len(violations) == 0}
+    return {
+        "days": days,
+        "conditions_per_day": 1,
+        "unique_scenarios": names,
+        "scenario_verdicts": {n: compare(n) for n in names},
+        "violations": violations,
+        "all_pass": len(violations) == 0,
+    }
 
 
 def score_snapshot(snap):
     """Score the captured snapshot's measured values against stock references."""
     lat = snap.get("dns", {}).get("latency_ms", {}) if isinstance(snap.get("dns"), dict) else {}
+
     def num(v):
         return v if isinstance(v, (int, float)) else None
+
     cf = num(lat.get("1.1.1.1"))
     goog = num(lat.get("8.8.8.8"))
     gw = num(lat.get("192.168.1.1"))
@@ -211,12 +224,15 @@ def main(argv=None):
         try:
             snap = json.loads(p.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            print("malformed snapshot: %s" % exc, file=sys.stderr)
+            print(f"malformed snapshot: {exc}", file=sys.stderr)
             return 2
     matrix = run_matrix(args.days)
-    out = {"snapshot_score": score_snapshot(snap), "matrix_all_pass": matrix["all_pass"],
-           "violations": len(matrix["violations"]),
-           "per_scenario": {k: {"wins": v["wins"], "losses": v["losses"]} for k, v in matrix["scenario_verdicts"].items()}}
+    out = {
+        "snapshot_score": score_snapshot(snap),
+        "matrix_all_pass": matrix["all_pass"],
+        "violations": len(matrix["violations"]),
+        "per_scenario": {k: {"wins": v["wins"], "losses": v["losses"]} for k, v in matrix["scenario_verdicts"].items()},
+    }
     print(json.dumps(out, indent=2))
     return 0 if matrix["all_pass"] else 1
 

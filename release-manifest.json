@@ -1,14 +1,14 @@
 {
   "product": "NetForge-Reach13",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "built_utc": "2026-12-31",
-  "zip": "NetForge-Reach13-1.5.1.zip",
-  "zip_sha256": "cfb907734a87920ceabe5a1c5b18386948bb70d73a583ea324e3be34a1d43970",
-  "zip_bytes": 123961,
+  "zip": "NetForge-Reach13-1.5.2.zip",
+  "zip_sha256": "dd1a7746fd8e955bd076648f3c624475d43e8ddb46e4ef29dbbf7bf8b14ed23f",
+  "zip_bytes": 123964,
   "files": [
     {
       "path": "NetForge-Reach13.ps1",
-      "sha256": "2cb33c086d17b7947bad8ee95a95083e12331dbd1e3def23630e643efefa5e08",
+      "sha256": "d011742e49cc722bcfd10027f4e2153b7029cdc3adc151dd02f1065c03ee49a4",
       "bytes": 260703
     },
     {

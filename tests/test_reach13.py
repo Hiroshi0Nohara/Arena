@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reach13 contract tests: audit rules, PowerShell static contract, build, dashboard."""
+
 import json
 import subprocess
 import sys
@@ -112,8 +113,7 @@ class PowerShellContractTests(unittest.TestCase):
 
     def test_balanced_delimiters(self):
         for open_c, close_c in [("{", "}"), ("(", ")"), ("[", "]")]:
-            self.assertEqual(self.stripped.count(open_c), self.stripped.count(close_c),
-                             "unbalanced %s%s" % (open_c, close_c))
+            self.assertEqual(self.stripped.count(open_c), self.stripped.count(close_c), f"unbalanced {open_c}{close_c}")
 
     def test_param_block_first_statement(self):
         idx = self.text.index("[CmdletBinding()]")
@@ -121,7 +121,18 @@ class PowerShellContractTests(unittest.TestCase):
         self.assertNotIn("function ", head)
 
     def test_required_modes_present(self):
-        for m in ["'Audit'", "'ApplyHome'", "'ApplyOffice'", "'LectureOn'", "'Restore'", "'Watch'", "'XdpProbe'", "'Uninstall'", "'Benchmark'", "'InstallBenchmarkTask'"]:
+        for m in [
+            "'Audit'",
+            "'ApplyHome'",
+            "'ApplyOffice'",
+            "'LectureOn'",
+            "'Restore'",
+            "'Watch'",
+            "'XdpProbe'",
+            "'Uninstall'",
+            "'Benchmark'",
+            "'InstallBenchmarkTask'",
+        ]:
             self.assertIn(m, self.text)
 
     def test_benchmark_tokens(self):
@@ -212,8 +223,13 @@ class PowerShellContractTests(unittest.TestCase):
         self.assertIn("AspmSetting 0", src03)
 
     def test_build_check_passes(self):
-        r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_ps1.py"), "--check"],
-                           cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "build_ps1.py"), "--check"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("CHECK_OK", r.stdout)
 
@@ -225,8 +241,13 @@ class GrammarParseTests(unittest.TestCase):
             from tree_sitter import Language, Parser  # noqa: F401
         except ImportError:
             self.skipTest("tree-sitter bindings unavailable; static contract tests still apply")
-        r = subprocess.run([sys.executable, str(ROOT / "tools" / "check_ps_parse.py")],
-                           cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_ps_parse.py")],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("PARSE_OK", r.stdout)
 
@@ -243,8 +264,13 @@ class StackLockTests(unittest.TestCase):
 
 class DashboardSmokeTests(unittest.TestCase):
     def test_dashboard_smoke(self):
-        r = subprocess.run([sys.executable, str(ROOT / "tests" / "smoke_dashboard.py")],
-                           cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "smoke_dashboard.py")],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("SMOKE_PASS", r.stdout)
 
@@ -257,8 +283,9 @@ class EmbeddedEbpfTests(unittest.TestCase):
     def test_embedded_xdp_program_is_real_bpf_elf(self):
         import base64
         import re
+
         text = (ROOT / "NetForge-Reach13.ps1").read_text(encoding="utf-8", errors="replace")
-        m = re.search(r"R13XdpShieldOBase64 = @'\s*(.+?)\s*'", text, re.S)
+        m = re.search(r"R13XdpShieldOBase64 = @'\s*(.+?)\s*'", text, re.DOTALL)
         self.assertIsNotNone(m, "embedded shield base64 not found")
         blob = base64.b64decode(re.sub(r"\s+", "", m.group(1)))
         self.assertEqual(blob[:4], b"\x7fELF")
@@ -278,8 +305,9 @@ class DaemonParityTests(unittest.TestCase):
         import base64
         import hashlib
         import re
+
         text = (ROOT / "NetForge-Reach13.ps1").read_text(encoding="utf-8", errors="replace")
-        m = re.search(r"NetForgeCsBase64 = @'\s*(.+?)\s*'", text, re.S)
+        m = re.search(r"NetForgeCsBase64 = @'\s*(.+?)\s*'", text, re.DOTALL)
         self.assertIsNotNone(m, "embedded daemon C# base64 not found")
         blob = base64.b64decode(re.sub(r"\s+", "", m.group(1)))
         source = (ROOT / "src" / "daemon" / "NetForge.cs").read_bytes()
@@ -292,11 +320,25 @@ class DaemonParityTests(unittest.TestCase):
 
     def test_antistall_registry_has_all_16_original_keys(self):
         header = (ROOT / "src" / "ps" / "00-Header.ps1").read_text(encoding="utf-8")
-        for key in ["bFwCtrlLPS", "bLeisurePs", "bLowPowerEnable", "bLPS_PG_En", "bLPSTuningEnable",
-                    "Scan_IPSEnable", "SupportBiosDynamicSAR", "LoadWrdsSarTablefromACPI",
-                    "RxReorder_PendTime", "UseCoalesce", "*WdiRscIPv4", "*WdiRscIPv6",
-                    "PciASPM", "L1Support", "L1OffSupport", "ClkReqSupport"]:
-            self.assertIn("'%s'" % key, header)
+        for key in [
+            "bFwCtrlLPS",
+            "bLeisurePs",
+            "bLowPowerEnable",
+            "bLPS_PG_En",
+            "bLPSTuningEnable",
+            "Scan_IPSEnable",
+            "SupportBiosDynamicSAR",
+            "LoadWrdsSarTablefromACPI",
+            "RxReorder_PendTime",
+            "UseCoalesce",
+            "*WdiRscIPv4",
+            "*WdiRscIPv6",
+            "PciASPM",
+            "L1Support",
+            "L1OffSupport",
+            "ClkReqSupport",
+        ]:
+            self.assertIn(f"'{key}'", header)
 
 
 class BugfixRegressionTests(unittest.TestCase):
