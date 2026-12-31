@@ -12,7 +12,10 @@ Realtek RTL8822CE · BSNL home 2.4 GHz (ground floor, ch 6) + office 5 GHz ·
 > **not** proven: execution of any mode on your Windows 11 PC; any measured
 > stock-vs-Reach13 A/B speed difference on identical hardware (`tools/benchmark.py`
 > is ordinal mechanism scoring, and the PS `-Mode Benchmark` has never run on the
-> target machine); eBPF/XDP installation (probe-only — nothing is installed); and
+> target machine — since corrected in part: GitHub Actions run 53044617233 executes
+> the real pwsh Parser API, PSScriptAnalyzer (errors-only), and read-only `-Mode Audit`
+> green on windows-latest, but on a pwsh 7.x runner without RTL8822CE/Wi-Fi hardware,
+> not PS 5.1 on your PC); eBPF/XDP installation (probe-only — nothing is installed); and
 > access-daemon creation (Reach13 manages an *existing* `C:\NetForge\NetForge.exe`,
 > it does not embed or build one). Do not treat `[GATE_PASS]` as on-device proof —
 > it only passed the sandbox checks listed in `ops/verify_cmds.json`.

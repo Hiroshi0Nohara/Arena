@@ -1,6 +1,6 @@
 {
-  "rev": 43,
-  "reg_n": 30,
-  "last_stage": "AUDIT",
+  "rev": 45,
+  "reg_n": 31,
+  "last_stage": "TEST",
   "last_state": "S6"
 }

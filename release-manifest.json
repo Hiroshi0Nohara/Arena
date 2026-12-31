@@ -3,8 +3,8 @@
   "version": "1.5.2",
   "built_utc": "2026-12-31",
   "zip": "NetForge-Reach13-1.5.2.zip",
-  "zip_sha256": "dd1a7746fd8e955bd076648f3c624475d43e8ddb46e4ef29dbbf7bf8b14ed23f",
-  "zip_bytes": 123964,
+  "zip_sha256": "614170fb823479d90cc11d64c4643b70962330a2483ecea1b2ee74ec815ea846",
+  "zip_bytes": 124083,
   "files": [
     {
       "path": "NetForge-Reach13.ps1",
@@ -13,8 +13,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "7ba9b82d051501c70804d8a0ed47c6143cc874372b48145a8776d89db145f87f",
-      "bytes": 8549
+      "sha256": "5a56bca6313dd8ab4a26283f5a1d9d376a947241786aff477a7f75ae89df5b37",
+      "bytes": 8816
     },
     {
       "path": "docs/ARCHITECTURE.md",
