@@ -65,7 +65,8 @@ function Apply-R13PlatformTuning {
         @($afdPath, 'DynamicSendBufferDisable', [int]0),
         @($afdPath, 'FastSendDatagramThreshold', [int]1500),
         @($dnsPath, 'MaxNegativeCacheTtl', [int]0),
-        @($dnsPath, 'NetFailureCacheTime', [int]0)
+        @($dnsPath, 'NetFailureCacheTime', [int]0),
+        @($mmPath, 'SystemResponsiveness', [int]10)
     )
     foreach ($s in $sets) {
         try {

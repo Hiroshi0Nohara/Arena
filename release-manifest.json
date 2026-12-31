@@ -1,20 +1,20 @@
 {
   "product": "NetForge-Reach13",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "built_utc": "2026-12-31",
-  "zip": "NetForge-Reach13-1.4.0.zip",
-  "zip_sha256": "042c6afd9f2019ce8bd8cb502b6536a84ddb906533ee06a776a399e5ebbae653",
-  "zip_bytes": 50210,
+  "zip": "NetForge-Reach13-1.5.0.zip",
+  "zip_sha256": "6d55ecb4cb5d5734e689c021f6a664a08dbe093777cd506357938640fd035961",
+  "zip_bytes": 123206,
   "files": [
     {
       "path": "NetForge-Reach13.ps1",
-      "sha256": "8520f3e6fbbebc347f607cbfe2105ba89c770508684b64e7068d189df48c13c7",
-      "bytes": 102865
+      "sha256": "da313610d1d4528eef76d3beec17174f9ee2917c27d2cebf279d42633a4bcb10",
+      "bytes": 259133
     },
     {
       "path": "README.md",
-      "sha256": "36256a8d1c5baf7e3b899c2331c28126ba1621c939ffafeb1d3fd3aef9a1fc68",
-      "bytes": 8106
+      "sha256": "7ba9b82d051501c70804d8a0ed47c6143cc874372b48145a8776d89db145f87f",
+      "bytes": 8549
     },
     {
       "path": "docs/ARCHITECTURE.md",
@@ -35,6 +35,21 @@
       "path": "docs/XDP_EBPF_CUSTOM.md",
       "sha256": "d024c439482e5116758a9835b5436723011aff1ff887ca954ed343af8812503f",
       "bytes": 6827
+    },
+    {
+      "path": "docs/PARITY_2022.md",
+      "sha256": "375f53b5b5368a1aa3267abd5e4e32290611f89877b7d982fb4eae1b6d57a90b",
+      "bytes": 5639
+    },
+    {
+      "path": "src/ebpf/r13_xdp_shield.c",
+      "sha256": "b95693d5c3aa65c1e5618668fb3cd90c2b81eacb05cdbf7ca4e55d6f931d2736",
+      "bytes": 4589
+    },
+    {
+      "path": "src/daemon/NetForge.cs",
+      "sha256": "c125032f406315c05b248fa0bc96a69a28aedcb4b093373d7944210821222d45",
+      "bytes": 105142
     }
   ],
   "install": "Unzip, open Terminal (Admin) or plain PowerShell, run: powershell -ExecutionPolicy Bypass -File .\\NetForge-Reach13.ps1 -Mode Audit",

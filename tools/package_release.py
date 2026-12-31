@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 FIXED_DATE = (2026, 12, 31, 0, 0, 0)
 PAYLOAD = [
     "NetForge-Reach13.ps1",
@@ -21,6 +21,9 @@ PAYLOAD = [
     "docs/REACH13_EVIDENCE.md",
     "docs/XDP_EBPF_VERDICT.md",
     "docs/XDP_EBPF_CUSTOM.md",
+    "docs/PARITY_2022.md",
+    "src/ebpf/r13_xdp_shield.c",
+    "src/daemon/NetForge.cs",
 ]
 
 

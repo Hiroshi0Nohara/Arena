@@ -8,7 +8,7 @@
 # ============================================================================
 [CmdletBinding()]
 param(
-    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall','Benchmark','InstallBenchmarkTask','UninstallBenchmarkTask','DaemonStatus','InstallDaemonTask','EbpfStatus','InstallEbpfXdp','UnloadEbpfProgram')]
+    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall','Benchmark','InstallBenchmarkTask','UninstallBenchmarkTask','DaemonStatus','InstallDaemonTask','EbpfStatus','InstallEbpfXdp','UnloadEbpfProgram','InstallAccessDaemon','UninstallAccessDaemon','InstallAll')]
     [string]$Mode = 'Audit',
     [string]$NicName = 'Wi-Fi',
     [string]$BackupPath = '',
@@ -18,10 +18,12 @@ param(
     [string]$OfficeSsidHint = '',
     [switch]$ElevatedRelaunch,
     [switch]$Remediate,
-    [switch]$AllowTestSigning
+    [switch]$AllowTestSigning,
+    [switch]$SkipDaemon,
+    [switch]$SkipEbpfXdp
 )
 
-$script:ReleaseVersion = '1.4.0'
+$script:ReleaseVersion = '1.5.0'
 $script:BenchmarkFailed = $false
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'
@@ -30,7 +32,7 @@ $script:BaseFallback   = $false
 $script:KnownLatestDriver = '2024.10.231.0'
 $script:AltDriverBranch   = '2024.0.8.x'
 $script:TaskName       = 'NetForgeReach13Watch'
-$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall','InstallBenchmarkTask','UninstallBenchmarkTask','InstallDaemonTask','InstallEbpfXdp','UnloadEbpfProgram')
+$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall','InstallBenchmarkTask','UninstallBenchmarkTask','InstallDaemonTask','InstallEbpfXdp','UnloadEbpfProgram','InstallAccessDaemon','UninstallAccessDaemon','InstallAll')
 
 # powercfg GUIDs (Wireless Adapter Settings / Power Saving Mode) - verified contract
 $script:WirelessSubgroup = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
@@ -73,6 +75,8 @@ $script:AntiStallReg = @{
     '*WdiRscIPv4'    = 0
     '*WdiRscIPv6'    = 0
     'RxReorder_PendTime' = 40
+    'SupportBiosDynamicSAR' = 0
+    'LoadWrdsSarTablefromACPI' = 0
 }
 $script:DaemonExe = 'C:\NetForge\NetForge.exe'
 $script:DaemonTaskName = 'NetForge_GoldMaster'

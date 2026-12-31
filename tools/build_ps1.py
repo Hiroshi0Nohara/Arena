@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "ps"
 OUT = ROOT / "NetForge-Reach13.ps1"
-ORDER = ["00-Header.ps1", "01-Util.ps1", "02-Audit.ps1", "03-Profiles.ps1", "04-XdpProbe.ps1", "05-Main.ps1", "06-Benchmark.ps1", "08-Daemon.ps1", "09-EbpfXdp.ps1", "07-Dispatch.ps1"]
+ORDER = ["00-Header.ps1", "01-Util.ps1", "02-Audit.ps1", "03-Profiles.ps1", "04-XdpProbe.ps1", "05-Main.ps1", "06-Benchmark.ps1", "08-Daemon.ps1", "09-EbpfXdp.ps1", "10-DaemonEmbed.ps1", "11-InstallAll.ps1", "07-Dispatch.ps1"]
 
 
 def build() -> str:
@@ -31,10 +31,21 @@ def build() -> str:
         chunks.append(body.rstrip("\n"))
     header = (
         "# NetForge-Reach13.ps1 - BUILT FILE, do not edit directly.\n"
-        "# Source modules: src/ps/00-Header.ps1 .. 08-Daemon.ps1 + 07-Dispatch.ps1 via tools/build_ps1.py\n"
+        "# Source modules: src/ps modules + embedded daemon C# (src/daemon/NetForge.cs) via tools/build_ps1.py via tools/build_ps1.py\n"
         "# " + " | ".join(digests) + "\n"
     )
-    return header + "\n".join(chunks) + "\n"
+    body = "\n".join(chunks) + "\n"
+    # Inject the embedded access-daemon C# source (base64) into module 10.
+    import base64 as _b64
+    cs_path = ROOT / "src" / "daemon" / "NetForge.cs"
+    if not cs_path.exists():
+        raise SystemExit("missing daemon source: %s" % cs_path)
+    blob = _b64.b64encode(cs_path.read_bytes()).decode("ascii")
+    wrapped = "\n".join(blob[i:i + 76] for i in range(0, len(blob), 76))
+    if "__NETFORGE_CS_B64__" not in body:
+        raise SystemExit("daemon base64 placeholder not found in modules")
+    body = body.replace("__NETFORGE_CS_B64__", wrapped)
+    return header + body
 
 
 def main(argv=None) -> int:

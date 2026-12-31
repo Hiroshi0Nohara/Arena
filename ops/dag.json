@@ -227,6 +227,42 @@
       "evidence": "r13_xdp_shield.c compiled (zig cc bpfel) 2240B ELF64 EM_BPF sha256:87045125, embedded base64 in PS1 + decode test; netsh verify/load ladder in 09; Benchmark EBPF-XDP check; dist v1.4.0 zip sha256:042c6afd manifest 6 files OK; cold gatekeeper GATE_PASS. On-device load still pending (SD-021 criteria unchanged).",
       "updated_utc": "2026-12-31T21:45:39Z",
       "evidence_sha256": "892dc91cf548"
+    },
+    {
+      "id": "T19_DAEMON_EMBED_PARITY",
+      "title": "Embed 2022 C# daemon source byte-for-byte, InstallAccessDaemon compiles with csc.exe + tune + task + live health audit; UninstallAccessDaemon parity mode",
+      "status": "verified",
+      "blockedBy": [
+        "T18_CUSTOM_XDP_PROGRAM"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "src/daemon/NetForge.cs extracted byte-for-byte from 2022 script (105142B sha256 c125032f406315c05b248fa0bc96a69a28aedcb4b093373d7944210821222d45, tree-sitter-c-sharp 0 errors); 10-DaemonEmbed.ps1 base64-injected at build, csc.exe compile path, --tune-platform, task+health LIVE AUDIT, UninstallAccessDaemon --restore-all parity",
+      "updated_utc": "2026-12-31T21:49:28Z",
+      "evidence_sha256": "3046d2247a2d"
+    },
+    {
+      "id": "T20_INSTALL_ALL_ONECLICK",
+      "title": "One-click InstallAll: apply profile + daemon build/install + watcher task + daily benchmark task + eBPF/XDP ladder + final benchmark, per-rung honest verdict",
+      "status": "verified",
+      "blockedBy": [
+        "T19_DAEMON_EMBED_PARITY"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "11-InstallAll.ps1 six rungs (apply, daemon build, watcher task, bench task, ebpf ladder, benchmark) with Add-Rung verdicts + exit-code propagation; modes/switches wired incl UAC relaunch pass-through; PARSE_OK",
+      "updated_utc": "2026-12-31T21:49:39Z",
+      "evidence_sha256": "852c25a7eb2e"
+    },
+    {
+      "id": "T21_PARITY_MATRIX_PACKAGE",
+      "title": "Parity matrix doc (every 2022 feature -> Reach13 equivalent), 16/16 rtw keys + SystemResponsiveness, embedded-C# hash/decode tests, v1.5.0 package + cold gatekeeper",
+      "status": "verified",
+      "blockedBy": [
+        "T20_INSTALL_ALL_ONECLICK"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "docs/PARITY_2022.md 24-row matrix (19 parity + 5 new-capability rows); 16/16 rtw keys + SystemResponsiveness=10; embedded daemon decode==source==2022 segment sha c125032f test; 38 tests OK; dist v1.5.0 zip 123206B sha256:6d55ecb4 manifest 9 files verified; cold gatekeeper GATE_PASS (sandbox scope, SD-021 on-device criteria unchanged)",
+      "updated_utc": "2026-12-31T21:49:43Z",
+      "evidence_sha256": "fd9d51fd16f8"
     }
   ]
 }

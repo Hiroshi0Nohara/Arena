@@ -148,6 +148,12 @@ class PowerShellContractTests(unittest.TestCase):
             "r13_xdp_shield",
             "type=xdp/pass",
             "ADDLOCAL=xdp_ebpf",
+            "InstallAll",
+            "InstallAccessDaemon",
+            "UninstallAccessDaemon",
+            "Gold Master",
+            "SystemResponsiveness",
+            "SupportBiosDynamicSAR",
         ]:
             self.assertIn(token, self.text)
 
@@ -265,3 +271,29 @@ class EmbeddedEbpfTests(unittest.TestCase):
         src = (ROOT / "src" / "ebpf" / "r13_xdp_shield.c").read_text(encoding="utf-8")
         for token in ['SEC("xdp")', "r13_xdp_shield", "XDP_DROP", "5355", "5353"]:
             self.assertIn(token, src)
+
+
+class DaemonParityTests(unittest.TestCase):
+    def test_embedded_daemon_source_matches_repo_source_and_pin(self):
+        import base64
+        import hashlib
+        import re
+        text = (ROOT / "NetForge-Reach13.ps1").read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"NetForgeCsBase64 = @'\s*(.+?)\s*'", text, re.S)
+        self.assertIsNotNone(m, "embedded daemon C# base64 not found")
+        blob = base64.b64decode(re.sub(r"\s+", "", m.group(1)))
+        source = (ROOT / "src" / "daemon" / "NetForge.cs").read_bytes()
+        self.assertEqual(blob, source, "embedded daemon source drifted from src/daemon/NetForge.cs")
+        self.assertEqual(
+            hashlib.sha256(source).hexdigest(),
+            "c125032f406315c05b248fa0bc96a69a28aedcb4b093373d7944210821222d45",
+            "daemon source no longer byte-identical to the 2022 original segment",
+        )
+
+    def test_antistall_registry_has_all_16_original_keys(self):
+        header = (ROOT / "src" / "ps" / "00-Header.ps1").read_text(encoding="utf-8")
+        for key in ["bFwCtrlLPS", "bLeisurePs", "bLowPowerEnable", "bLPS_PG_En", "bLPSTuningEnable",
+                    "Scan_IPSEnable", "SupportBiosDynamicSAR", "LoadWrdsSarTablefromACPI",
+                    "RxReorder_PendTime", "UseCoalesce", "*WdiRscIPv4", "*WdiRscIPv6",
+                    "PciASPM", "L1Support", "L1OffSupport", "ClkReqSupport"]:
+            self.assertIn("'%s'" % key, header)

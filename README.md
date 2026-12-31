@@ -30,6 +30,12 @@ mutating modes auto-relaunch through UAC when not elevated — no more "run as
 admin" dead ends. Read-only modes (Audit/XdpProbe) never elevate.
 
 ```powershell
+# 0. ONE-CALL COMPLETE INSTALL (2022 parity + Reach13 superset - see docs/PARITY_2022.md):
+#    apply profile -> build+install access daemon (embedded C#, csc.exe) -> watcher task
+#    -> daily benchmark task -> XDP/eBPF ladder -> full benchmark. Idempotent; per-rung verdicts logged.
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode InstallAll
+#    trims: -SkipDaemon (no daemon build) / -SkipEbpfXdp (no XDP/eBPF rung)
+
 # 1. READ-ONLY audit first. Changes nothing. Writes C:\NetForgeReach13\audit-<stamp>.json
 #    (falls back to %TEMP%\NetForgeReach13 automatically if C:\ root is not writable)
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Audit
