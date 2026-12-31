@@ -115,8 +115,8 @@ def check_3_stack_lock():
     if data.get("status") != "LOCKED":
         record_fail("STACK_LOCK", "ops/stack.lock.json status is not LOCKED.")
     vdate = str(data.get("verified_date_utc", ""))
-    if not re.match(r"^2026-(10|11|12)-\d{2}$", vdate):
-        record_fail("STACK_LOCK", f"verified_date_utc='{vdate}' must be late-2026 (2026-10..12-DD).")
+    if not re.match(r"^(2026-(10|11|12)|2027-\d{2})-\d{2}$", vdate):
+        record_fail("STACK_LOCK", f"verified_date_utc='{vdate}' must be late-2026 or 2027 (YYYY-MM-DD).")
     pkgs = data.get("packages", {})
     if not isinstance(pkgs, dict) or len(pkgs) < 2:
         record_fail("STACK_LOCK", "stack.lock.json must pin >=2 verified core packages with version + source_uri.")
