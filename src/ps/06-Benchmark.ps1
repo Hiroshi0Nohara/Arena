@@ -178,6 +178,11 @@ $platBad = @()
     elseif ($st.exe_exists) { Add-Check 'DAEMON' 'FAIL' ("daemon exe present but not healthy (running={0} task={1}) - access layer DOWN" -f $st.process_running, $st.task_installed) 'no proxy/DPI/SSTP layer (SNI/IP blocks win)' }
     else { Add-Check 'DAEMON' 'WARN' ('access daemon not installed at ' + $script:DaemonExe + ' - run 2022 installer once, then InstallDaemonTask') 'no proxy/DPI/SSTP layer (SNI/IP blocks win)' }
 
+    $eb = Get-R13EbpfXdpStatus
+    if ($eb.r13_program_loaded) { Add-Check 'EBPF-XDP' 'PASS' ("custom XDP shield loaded (ebpf_svc={0} xdp_svc={1} driver={2})" -f $eb.ebpf_svc, $eb.xdp_svc, $eb.ebpfcore_driver) 'no programmable kernel packet path' }
+    elseif ($eb.ebpf_svc -ne 'absent' -or $eb.xdp_svc -ne 'absent') { Add-Check 'EBPF-XDP' 'WARN' ("runtimes partially present (ebpf={0} xdp={1} driver={2} testsigning={3}) - run InstallEbpfXdp to finish the ladder" -f $eb.ebpf_svc, $eb.xdp_svc, $eb.ebpfcore_driver, $eb.testsigning_on) 'no programmable kernel packet path' }
+    else { Add-Check 'EBPF-XDP' 'WARN' 'eBPF/XDP runtimes not installed - run -Mode InstallEbpfXdp (custom XDP shield is priority-#1 packet path)' 'no programmable kernel packet path' }
+
     $fails = @($checks | Where-Object { $_['result'] -eq 'FAIL' }).Count
     $warns = @($checks | Where-Object { $_['result'] -eq 'WARN' }).Count
     $verdict = $(if ($script:BenchmarkFailed) { 'FAIL' } else { 'PASS' })

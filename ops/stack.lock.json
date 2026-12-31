@@ -43,6 +43,21 @@
     "psscriptanalyzer": {
       "version": "1.25.0",
       "source_uri": "https://www.powershellgallery.com/packages/PSScriptAnalyzer/1.25.0"
+    },
+    "ebpf-for-windows-x64-msi": {
+      "version": "1.8.0",
+      "source_uri": "https://api.github.com/repos/microsoft/ebpf-for-windows/releases/tags/v1.8.0",
+      "note": "ebpf-for-windows.x64.1.8.0.msi sha256:f3e6269dfe8e5b51650cb90a8931f29dc39602408d3813218194291ecd375d54 size=16936960 (SD-022)"
+    },
+    "xdp-for-windows-msi": {
+      "version": "v1-latest (1.4.0-era)",
+      "source_uri": "https://aka.ms/xdp-v1.msi",
+      "note": "ADDLOCAL=xdp_ebpf; v1.4.0 GitHub release has no MSI asset; installer requires valid Microsoft Authenticode signature (SD-024)"
+    },
+    "ziglang": {
+      "version": "0.17.1",
+      "source_uri": "https://pypi.org/project/ziglang/",
+      "note": "build-only compiler used in sandbox: zig cc -target bpfel-linux-gnu -> r13_xdp_shield.o ELF BPF (SD-026)"
     }
   },
   "whitelisted_legacy_exceptions": [],

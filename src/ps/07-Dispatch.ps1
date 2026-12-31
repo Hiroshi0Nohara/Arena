@@ -20,6 +20,7 @@ function Invoke-R13EnsureElevated {
     if ($BackupPath) { $parts += @('-BackupPath', ('"{0}"' -f $BackupPath)) }
     if ($RestoreImportedRegistry) { $parts += '-RestoreImportedRegistry' }
     if ($Remediate) { $parts += '-Remediate' }
+    if ($AllowTestSigning) { $parts += '-AllowTestSigning' }
     if ($HomeSsidHint) { $parts += @('-HomeSsidHint', ('"{0}"' -f $HomeSsidHint)) }
     if ($OfficeSsidHint) { $parts += @('-OfficeSsidHint', ('"{0}"' -f $OfficeSsidHint)) }
     $argLine = $parts -join ' '
@@ -48,6 +49,9 @@ switch ($Mode) {
     'Benchmark'              { Invoke-R13Benchmark | Out-Null }
     'DaemonStatus'           { Invoke-R13DaemonStatus | Out-Null }
     'InstallDaemonTask'      { Install-R13DaemonTask }
+    'EbpfStatus'             { Invoke-R13EbpfStatus | Out-Null }
+    'InstallEbpfXdp'         { Install-R13EbpfXdp | Out-Null }
+    'UnloadEbpfProgram'      { Unload-R13EbpfXdpProgram }
     'InstallBenchmarkTask'   { Install-R13BenchmarkTask }
     'UninstallBenchmarkTask' { Uninstall-R13BenchmarkTask }
 }

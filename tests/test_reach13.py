@@ -141,6 +141,13 @@ class PowerShellContractTests(unittest.TestCase):
             "NetForge_GoldMaster",
             "InstallDaemonTask",
             "'DaemonStatus'",
+            "InstallEbpfXdp",
+            "aka.ms/xdp-v1.msi",
+            "ebpf-for-windows.x64.1.8.0.msi",
+            "f3e6269dfe8e5b51650cb90a8931f29dc39602408d3813218194291ecd375d54",
+            "r13_xdp_shield",
+            "type=xdp/pass",
+            "ADDLOCAL=xdp_ebpf",
         ]:
             self.assertIn(token, self.text)
 
@@ -238,3 +245,23 @@ class DashboardSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmbeddedEbpfTests(unittest.TestCase):
+    def test_embedded_xdp_program_is_real_bpf_elf(self):
+        import base64
+        import re
+        text = (ROOT / "NetForge-Reach13.ps1").read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"R13XdpShieldOBase64 = @'\s*(.+?)\s*'", text, re.S)
+        self.assertIsNotNone(m, "embedded shield base64 not found")
+        blob = base64.b64decode(re.sub(r"\s+", "", m.group(1)))
+        self.assertEqual(blob[:4], b"\x7fELF")
+        self.assertEqual(blob[4], 2, "ELF64 expected")
+        self.assertEqual(int.from_bytes(blob[18:20], "little"), 247, "EM_BPF expected")
+        self.assertIn(b"r13_counters", blob)
+        self.assertIn(b"xdp", blob)
+
+    def test_shield_source_matches_embedded_program(self):
+        src = (ROOT / "src" / "ebpf" / "r13_xdp_shield.c").read_text(encoding="utf-8")
+        for token in ['SEC("xdp")', "r13_xdp_shield", "XDP_DROP", "5355", "5353"]:
+            self.assertIn(token, src)

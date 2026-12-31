@@ -41,6 +41,8 @@ class ScenarioMatrixTests(unittest.TestCase):
         self.assertEqual(B.compare("office_5g_ac")["factors"]["phy"], "win")
         self.assertEqual(B.compare("home_ac_clean")["factors"]["congestion"], "win")
         self.assertEqual(B.compare("home_ac_clean")["factors"]["platform"], "win")
+        self.assertEqual(B.compare("home_ac_clean")["factors"]["ebpf_xdp"], "win")
+        self.assertEqual(B.compare("winupdate_reset")["factors"]["ebpf_xdp"], "tie")
         self.assertEqual(B.compare("home_ac_clean")["factors"]["detection"], "win")
 
     def test_honest_ties_at_physics(self):

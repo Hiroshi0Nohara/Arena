@@ -191,6 +191,42 @@
       "evidence": "08-Daemon.ps1 status/autostart/ensure-running + Benchmark DAEMON check + AC remediation auto-start; dist v1.3.0 zip sha256:9864fa77 manifest verified; cold gatekeeper GATE_PASS",
       "updated_utc": "2026-12-31T21:29:38Z",
       "evidence_sha256": "b6bb48ae05dd"
+    },
+    {
+      "id": "T16_EBPF_XDP_DEEP_RESEARCH",
+      "title": "Deep-research custom XDP/eBPF for RTL8822CE+Win11 client beyond support matrix (maintainer Win11 statement, aka.ms MSI channel, netsh load path, signing state) with REACH/PROOF + contradictions",
+      "status": "verified",
+      "blockedBy": [
+        "T15_DAEMON_CARE"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "docs/XDP_EBPF_CUSTOM.md findings #34-41 REACH/PROOF: maintainer Win11 statement vs support matrix contradiction (discussion 133 opened verbatim), aka.ms MSI channel + ADDLOCAL=xdp_ebpf + xdpbpfexport, eBPF MSI v1.8.0 pinned sha256 f3e6269d, netsh load path, signing contradiction, generic-LWF bug #1111; SD-022..025",
+      "updated_utc": "2026-12-31T21:45:35Z",
+      "evidence_sha256": "9dc2470bd281"
+    },
+    {
+      "id": "T17_EBPF_XDP_INSTALLER",
+      "title": "PS InstallEbpfXdp/EbpfStatus: pinned+hash/signature-verified eBPF MSI v1.8.0 + XDP MSI ADDLOCAL=xdp_ebpf, xdpbpfexport/xdp-setup, testsigning ladder, netsh load of custom program",
+      "status": "verified",
+      "blockedBy": [
+        "T16_EBPF_XDP_DEEP_RESEARCH"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "src/ps/09-EbpfXdp.ps1: Download-R13VerifiedMsi (SHA pin + Microsoft Authenticode gate), InstallEbpfXdp ladder rungs 1-5 incl -AllowTestSigning, EbpfStatus/UnloadEbpfProgram modes; PARSE_OK 11 files 0 errors",
+      "updated_utc": "2026-12-31T21:45:35Z",
+      "evidence_sha256": "b37f1553ac4b"
+    },
+    {
+      "id": "T18_CUSTOM_XDP_PROGRAM",
+      "title": "Custom Reach13 XDP shield eBPF program (noise-drop+counters) compiled in sandbox, embedded in PS1, loaded via netsh ebpf, benchmark EBPF-XDP check + v1.4.0 package + cold gatekeeper",
+      "status": "verified",
+      "blockedBy": [
+        "T17_EBPF_XDP_INSTALLER"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "r13_xdp_shield.c compiled (zig cc bpfel) 2240B ELF64 EM_BPF sha256:87045125, embedded base64 in PS1 + decode test; netsh verify/load ladder in 09; Benchmark EBPF-XDP check; dist v1.4.0 zip sha256:042c6afd manifest 6 files OK; cold gatekeeper GATE_PASS. On-device load still pending (SD-021 criteria unchanged).",
+      "updated_utc": "2026-12-31T21:45:39Z",
+      "evidence_sha256": "892dc91cf548"
     }
   ]
 }

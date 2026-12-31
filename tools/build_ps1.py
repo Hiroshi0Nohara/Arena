@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "ps"
 OUT = ROOT / "NetForge-Reach13.ps1"
-ORDER = ["00-Header.ps1", "01-Util.ps1", "02-Audit.ps1", "03-Profiles.ps1", "04-XdpProbe.ps1", "05-Main.ps1", "06-Benchmark.ps1", "08-Daemon.ps1", "07-Dispatch.ps1"]
+ORDER = ["00-Header.ps1", "01-Util.ps1", "02-Audit.ps1", "03-Profiles.ps1", "04-XdpProbe.ps1", "05-Main.ps1", "06-Benchmark.ps1", "08-Daemon.ps1", "09-EbpfXdp.ps1", "07-Dispatch.ps1"]
 
 
 def build() -> str:

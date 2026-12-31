@@ -35,6 +35,7 @@ STOCK = {
     "congestion": "CUBIC",
     "mtu": 1500,
     "platform_tuning": False,
+    "ebpf_xdp": False,
     "preferband": "2.4G first",
     "daily_selfcheck": False,
 }
@@ -50,6 +51,7 @@ REACH13 = {
     "congestion": "BBR2",
     "mtu": 1486,
     "platform_tuning": True,
+    "ebpf_xdp": True,
     "preferband": "dynamic",
     "daily_selfcheck": True,
 }
@@ -142,6 +144,13 @@ def compare(scenario_name):
     # Dnscache zeros, IRQ affinity) vs stock legacy buffers/throttling.
     factors["platform"] = "win" if (reach.get("platform_tuning") and not base.get("platform_tuning")) else "tie"
 
+    # ebpf_xdp: custom XDP shield program loaded via eBPF-for-Windows kernel
+    # packet path vs stock (no programmable packet path at all).
+    if scenario_name == "winupdate_reset":
+        factors["ebpf_xdp"] = "tie"
+    else:
+        factors["ebpf_xdp"] = "win" if (reach.get("ebpf_xdp") and not base.get("ebpf_xdp")) else "tie"
+
     # detection: daily self-check exists only in Reach13.
     factors["detection"] = "win" if reach["daily_selfcheck"] else "tie"
 
@@ -150,6 +159,7 @@ def compare(scenario_name):
     if scenario_name == "driver_crash_branch":
         factors["phy"] = "tie"
         factors["stall"] = "tie"
+        factors["ebpf_xdp"] = "tie"
 
     wins = sum(1 for v in factors.values() if v == "win")
     losses = sum(1 for v in factors.values() if v == "lose")
