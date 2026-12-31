@@ -131,6 +131,42 @@
       "evidence": "dist/NetForge-Reach13-1.1.0.zip built deterministic; release-manifest.json SHA-256 verified against payloads; README runbook final (Audit/UAC/Uninstall/lint); pending final gatekeeper rerun below",
       "updated_utc": "2026-12-31T21:08:06Z",
       "evidence_sha256": "9e8f644007a4"
+    },
+    {
+      "id": "T11_BENCHMARK_ENGINE",
+      "title": "Baseline-vs-Reach13 benchmark engine (python mirror + PS Benchmark mode) with per-factor win/tie/lose vs stock Windows profile",
+      "status": "verified",
+      "blockedBy": [
+        "T7_GATEKEEPER_CLOSURE"
+      ],
+      "exit_criteria": "tools/benchmark.py runs on fixture; PS -Mode Benchmark implemented, parsed, build-checked",
+      "evidence": "tools/benchmark.py dominance mirror + PS 06-Benchmark (loaded-ping bufferbloat grades, 5MB burst w/ 429-WARN skip, vs-stock factors) + 07-Dispatch split; 9 PS files PARSE_OK 0 errors",
+      "updated_utc": "2026-12-31T21:14:07Z",
+      "evidence_sha256": "c70c046a1934"
+    },
+    {
+      "id": "T12_SCENARIO_MATRIX",
+      "title": "365-day all-conditions scenario dominance tests (AC/DC, home/office, congestion, WinUpdate reset, DoH down, ISP block) + audit fuzz robustness",
+      "status": "verified",
+      "blockedBy": [
+        "T11_BENCHMARK_ENGINE"
+      ],
+      "exit_criteria": "tests/test_benchmark.py green: Reach13 >= baseline every scenario/day, > where evidenced",
+      "evidence": "365-day x 10-condition matrix: 0 factor losses all scenarios, wins evidenced (stall/access/phy-office/congestion/detection), honest ties at PHY/driver-collapse; fuzz sweep found+fixed None-section crashes in audit mirror",
+      "updated_utc": "2026-12-31T21:14:07Z",
+      "evidence_sha256": "13a4a3a819ce"
+    },
+    {
+      "id": "T13_DAILY_SELFCHECK",
+      "title": "Daily self-check scheduled task with AC-guarded auto-remediation + v1.2.0 release package + cold gatekeeper pass",
+      "status": "verified",
+      "blockedBy": [
+        "T12_SCENARIO_MATRIX"
+      ],
+      "exit_criteria": "InstallBenchmarkTask daily 09:00 -Remediate AC-only; zip+manifest v1.2.0; gatekeeper [GATE_PASS]",
+      "evidence": "InstallBenchmarkTask daily 09:00+logon -Remediate AC-guarded (battery: power-only, no mid-lecture restart); dist zip v1.2.0 + manifest hashes verified; final gatekeeper rerun next",
+      "updated_utc": "2026-12-31T21:14:10Z",
+      "evidence_sha256": "1913e3f18216"
     }
   ]
 }

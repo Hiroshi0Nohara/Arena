@@ -51,23 +51,31 @@ def battery_budget_w(design_wh: float, health_pct: float, hours: float) -> float
 
 
 def dns_median_ms(latencies: dict) -> float:
+    if not isinstance(latencies, dict):
+        return 0.0
     vals = [v for v in latencies.values() if isinstance(v, (int, float))]
     return float(statistics.median(vals)) if vals else 0.0
 
 
 def audit(snap: dict) -> dict:
+    if not isinstance(snap, dict):
+        snap = {}
     findings = []
+
+    def _d(key):
+        v = snap.get(key)
+        return v if isinstance(v, dict) else {}
 
     def add(code, severity, finding, action):
         findings.append({"code": code, "severity": severity, "finding": finding, "action": action})
 
-    ver = snap.get("driver", {}).get("version", "")
+    ver = _d("driver").get("version", "")
     if ver and driver_is_outdated(ver):
         add("DRIVER-UPDATE", "medium",
             "Installed RTL8822CE %s predates HP latest known %s (sp173924, Sep 2026)." % (ver, KNOWN_LATEST_DRIVER),
             "Audit reports it; update manually from HP after a backup. Never auto-install.")
 
-    wifi = snap.get("wifi", {})
+    wifi = _d("wifi")
     link = wifi.get("link_speed_mbps") or 0
     if link and isinstance(link, int):
         margin = round(link / YOUTUBE_1080P_MBPS, 1)
@@ -75,8 +83,8 @@ def audit(snap: dict) -> dict:
             "Negotiated link %d Mbps is ~%sx the 1080p need; buffering is stall/jitter, not raw PHY." % (link, margin),
             "Fix LPS/ASPM/scan stalls and DC wireless power mode; do not chase PHY rate.")
 
-    adv = snap.get("advanced", {})
-    if adv.get("Preferred Band", "").startswith("2."):
+    adv = _d("advanced")
+    if str(adv.get("Preferred Band", "")).startswith("2."):
         add("PREFERBAND-HOME-ONLY", "medium",
             "Preferred Band is '2.4G first' globally; correct at home, wrong stickiness in the 5GHz office.",
             "Watcher sets PreferBand by SSID/BSSID: home=2.4G first, office=5G first (valid-value guarded).")
@@ -87,43 +95,51 @@ def audit(snap: dict) -> dict:
             "HP INF exposes no a/n/ac enum in ValidDisplayValues.",
             "Do not force WirelessMode. Verify HTMode=VHT and radio type instead (valid-value guarded).")
 
-    dns = snap.get("dns", {})
+    dns = _d("dns")
     if dns.get("wifi_ipv4") and not str(dns.get("doh_table", "")).strip():
         add("DOH-MISSING", "high",
             "DNS servers are manual Cloudflare IPs but the DoH table is empty: queries leave as plain UDP/53, "
             "spoofable and blockable by the ISP path.",
             "netsh dnsclient set encryption (Cloudflare template, autoupgrade+udpfallback) and set global doh=auto.")
 
-    lat = dns.get("latency_ms", {})
+    lat = dns.get("latency_ms") if isinstance(dns.get("latency_ms"), dict) else {}
     quad9 = lat.get("9.9.9.9")
     if isinstance(quad9, (int, float)) and quad9 > 200:
         add("QUAD9-PATH", "medium",
             "9.9.9.9 lookup took %s ms from this BSNL Ajmer path (anycast node unreachable/slow)." % quad9,
             "Exclude Quad9 from the resolver set on this line; Cloudflare/Google measured 13-16 ms.")
 
-    mtu = snap.get("mtu", {})
-    path_mtu = mtu.get("path_to_8_8_8_8") or mtu.get("wifi") or 0
+    mtu = snap.get("mtu", {}) if isinstance(snap.get("mtu"), dict) else {}
+    try:
+        path_mtu = int(mtu.get("path_to_8_8_8_8") or mtu.get("wifi") or 0)
+    except (TypeError, ValueError):
+        path_mtu = 0
     if path_mtu:
-        clamped = max(576, min(1500, int(path_mtu)))
+        clamped = max(576, min(1500, path_mtu))
         add("MTU-PROBE", "info",
             "Empirical path MTU to 8.8.8.8 is %s (forum claims for BSNL PPPoE say 1492 or 1460; measurement wins)." % path_mtu,
             "Set Wi-Fi subinterface MTU to probed %d, persistent; re-probe after topology change." % clamped)
 
-    ctx = snap.get("context", {})
-    if ctx.get("battery_wh_design") or snap.get("system", {}).get("battery_wh_design"):
-        wh = snap.get("system", {}).get("battery_wh_design", 53)
+    ctx = _d("context")
+    _sys = _d("system")
+    if ctx.get("battery_wh_design") or _sys.get("battery_wh_design"):
+        try:
+            wh = float(_sys.get("battery_wh_design", 53))
+        except (TypeError, ValueError):
+            wh = 53.0
         budget = battery_budget_w(wh, 85, 6)
         add("BATTERY-6H", "high",
             "53Wh design at assumed 85%% health gives %.2fW average for 6h; display+SoC hw-decode must fit that envelope." % budget,
             "Lecture profile: DC wireless=Low Power Saving(1), no display/sleep timeout, brightness step-down, "
             "VP9 hardware decode verified in browser; radio LPS/ASPM kept off to prevent stalls (cost is small vs display).")
 
-    tcp = snap.get("tcp", {})
-    if (tcp.get("global", {}).get("rsc") == "disabled" and tcp.get("congestion_provider") == "bbr2"):
+    tcp = _d("tcp")
+    _tcp_global = tcp.get("global") if isinstance(tcp.get("global"), dict) else {}
+    if (_tcp_global.get("rsc") == "disabled" and tcp.get("congestion_provider") == "bbr2"):
         add("TCP-OK", "info", "TCP state already matches target (BBR2 supplemental, RSC off, pacing always).",
             "Re-apply idempotently and read-back; change nothing else.")
 
-    if snap.get("defender", {}).get("net_protection") == 0:
+    if _d("defender").get("net_protection") == 0:
         add("DEFENDER-NETPROT", "low",
             "Defender Network Protection is 0 (off).",
             "Reported only. User priority ranks access/speed above safety; script never toggles it silently.")
@@ -133,7 +149,7 @@ def audit(snap: dict) -> dict:
         "known_latest_driver": KNOWN_LATEST_DRIVER,
         "alt_driver_branch_observed": KNOWN_ALT_DRIVER_BRANCH,
         "dns_median_ms": dns_median_ms(lat),
-        "battery_6h_budget_w_at_85pct": battery_budget_w(snap.get("system", {}).get("battery_wh_design", 53), 85, 6),
+        "battery_6h_budget_w_at_85pct": battery_budget_w(float(_sys.get("battery_wh_design", 53)) if str(_sys.get("battery_wh_design", 53)).replace(".", "", 1).isdigit() else 53.0, 85, 6),
         "phy_ceilings_mbps": PHY_CEILINGS_MBPS,
         "doh_templates": DOH_TEMPLATES,
         "findings": findings,

@@ -1,6 +1,6 @@
 # NetForge-Reach13.ps1 - BUILT FILE, do not edit directly.
-# Source modules: src/ps/00-Header.ps1 .. 05-Main.ps1 via tools/build_ps1.py
-# 00-Header.ps1 sha256:4605ac77996c9b4f | 01-Util.ps1 sha256:ee0ffff66552297b | 02-Audit.ps1 sha256:d33089594af59fdf | 03-Profiles.ps1 sha256:29dfbdf464a1b4bc | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:1902589685743a8d
+# Source modules: src/ps/00-Header.ps1 .. 07-Dispatch.ps1 via tools/build_ps1.py
+# 00-Header.ps1 sha256:86fd6f229ad0cb1f | 01-Util.ps1 sha256:ee0ffff66552297b | 02-Audit.ps1 sha256:d33089594af59fdf | 03-Profiles.ps1 sha256:bf0b07161f5467dd | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:33f4df70eba9ebcb | 06-Benchmark.ps1 sha256:1669801eae6b68c5 | 07-Dispatch.ps1 sha256:dc0a11211060d058
 # ============================================================================
 # NetForge-Reach13 - true-nature upgrade of the 2022 NetForge PS1 installer
 # Target : Windows 11 Pro 26H2 (26300.10251) | HP EliteBook 845 G8 (5850U)
@@ -11,7 +11,7 @@
 # ============================================================================
 [CmdletBinding()]
 param(
-    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall')]
+    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask','Uninstall','Benchmark','InstallBenchmarkTask','UninstallBenchmarkTask')]
     [string]$Mode = 'Audit',
     [string]$NicName = 'Wi-Fi',
     [string]$BackupPath = '',
@@ -19,10 +19,12 @@ param(
     [int]$WatchIntervalSeconds = 60,
     [string]$HomeSsidHint = '',
     [string]$OfficeSsidHint = '',
-    [switch]$ElevatedRelaunch
+    [switch]$ElevatedRelaunch,
+    [switch]$Remediate
 )
 
-$script:ReleaseVersion = '1.1.0'
+$script:ReleaseVersion = '1.2.0'
+$script:BenchmarkFailed = $false
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'
 $script:LogFile        = 'C:\NetForgeReach13\reach13.log'
@@ -30,7 +32,7 @@ $script:BaseFallback   = $false
 $script:KnownLatestDriver = '2024.10.231.0'
 $script:AltDriverBranch   = '2024.0.8.x'
 $script:TaskName       = 'NetForgeReach13Watch'
-$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall')
+$script:MutatingModes  = @('ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','InstallWatcherTask','UninstallWatcherTask','Uninstall','InstallBenchmarkTask','UninstallBenchmarkTask')
 
 # powercfg GUIDs (Wireless Adapter Settings / Power Saving Mode) - verified contract
 $script:WirelessSubgroup = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
@@ -768,8 +770,9 @@ function Invoke-R13Uninstall {
     # separate install with its own Uninstall-NetForge.cmd) and does NOT delete
     # backup bundles - those are the user's restore history.
     Assert-R13Admin 'Uninstall'
-    Write-R13Log 'ACT' 'UNINSTALL: removing watcher task, then restoring recorded values...'
+    Write-R13Log 'ACT' 'UNINSTALL: removing watcher + daily-benchmark tasks, then restoring recorded values...'
     try { Uninstall-R13WatcherTask } catch { Write-R13Log 'WARN' ("Watcher task removal: " + $_.Exception.Message) }
+    try { Uninstall-R13BenchmarkTask } catch { Write-R13Log 'WARN' ("Benchmark task removal: " + $_.Exception.Message) }
     Invoke-R13Restore
     Write-R13Log 'OK' 'Uninstall complete. Backups retained under the Backup root; reboot once to latch adapter values.'
 }
@@ -830,7 +833,7 @@ function Invoke-R13XdpProbe {
     return $r
 }
 # ----------------------------------------------------------------------------
-# 05-Main.ps1 - mode dispatch + AC/SSID watcher (the automation 2022 lacked).
+# 05-Main.ps1 - AC/SSID watcher + watcher task (dispatch lives in 07-Dispatch.ps1).
 # Watcher signature = AC|Band|SSID. It only touches powercfg indexes and, on a
 # band/profile transition, Preferred Band (+ one adapter restart). It never
 # restarts the adapter repeatedly and never re-runs the full apply pipeline.
@@ -911,14 +914,229 @@ function Uninstall-R13WatcherTask {
     Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Write-R13Log 'OK' "Scheduled task '$($script:TaskName)' removed (if present). Watch loop stopped via task end if running."
 }
+# ----------------------------------------------------------------------------
+# 06-Benchmark.ps1 - daily unattended self-check vs stock-Windows baseline.
+# The PC tests ITSELF every day (scheduled task, 09:00 + AtLogOn); the user
+# never runs tests. Each check scores PASS/WARN/FAIL against Reach13 targets
+# AND records the stock-baseline expectation, so the JSON answer to
+# "faster than same hardware with mainstream settings?" is explicit per factor.
+# Loaded-ping bufferbloat uses Waveform bands (rise <=60 ms PASS, <=200 WARN).
+# Download uses a single 5 MB Cloudflare burst; HTTP 429 => WARN-skip (the
+# endpoint rate-limits repeat pulls), never a false FAIL.
+# -Remediate (daily task): on FAIL + AC power => full re-apply for current band;
+# on FAIL + battery => power indexes only (no adapter restart mid-lecture).
+# ----------------------------------------------------------------------------
+
+function Measure-R13DownloadBurst {
+    param([int]$Bytes = 5000000)
+    $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+    if ($null -eq $curl) { return @{ Bps = -1; Http = 0; Note = 'curl.exe not found' } }
+    $url = "https://speed.cloudflare.com/__down?bytes=$Bytes"
+    $r = Invoke-R13Native 'curl.exe' ("-sS -o NUL --max-time 60 -w `"%{speed_download} %{http_code}`" `"$url`"")
+    $m = [regex]::Match($r.Output, '([0-9]+(?:\.[0-9]+)?)\s+(\d{3})')
+    if (-not $m.Success) { return @{ Bps = -1; Http = 0; Note = 'unparseable curl output' } }
+    $bps = [double]$m.Groups[1].Value
+    $code = [int]$m.Groups[2].Value
+    $note = ''
+    if ($code -eq 429) { $note = 'rate-limited by test endpoint; skipped' }
+    elseif ($code -ne 200) { $note = "http $code" }
+    return @{ Bps = $bps; Http = $code; Note = $note }
+}
+
+function Measure-R13LoadedPingRise {
+    $idle = Measure-R13PingStats '8.8.8.8' 8
+    $job = Start-Job -ScriptBlock {
+        & curl.exe -sS -o NUL --max-time 60 'https://speed.cloudflare.com/__down?bytes=25000000' 2>$null
+    }
+    Start-Sleep -Seconds 2
+    $loaded = Measure-R13PingStats '8.8.8.8' 6
+    $null = Wait-Job $job -Timeout 75 -ErrorAction SilentlyContinue
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
+    $rise = -1
+    if ($idle.Avg -ge 0 -and $loaded.Avg -ge 0) { $rise = [math]::Round($loaded.Avg - $idle.Avg, 1) }
+    $grade = 'unknown'
+    if ($rise -ge 0) {
+        if ($rise -lt 5) { $grade = 'A+' }
+        elseif ($rise -le 30) { $grade = 'A' }
+        elseif ($rise -le 60) { $grade = 'B' }
+        elseif ($rise -le 200) { $grade = 'C' }
+        elseif ($rise -le 400) { $grade = 'D' }
+        else { $grade = 'F' }
+    }
+    return @{ IdleAvg = $idle.Avg; LoadedAvg = $loaded.Avg; RiseMs = $rise; Grade = $grade }
+}
+
+function Invoke-R13Benchmark {
+    Write-R13Log 'ACT' '=== NetForge-Reach13 DAILY BENCHMARK (vs stock baseline) ==='
+    $checks = New-Object System.Collections.ArrayList
+    $script:BenchmarkFailed = $false
+
+    function Add-Check([string]$Name, [string]$Result, [string]$Detail, [string]$Baseline) {
+        [void]$checks.Add([ordered]@{ name = $Name; result = $Result; detail = $Detail; baseline = $Baseline })
+        $lvl = 'ACT'
+        if ($Result -eq 'PASS') { $lvl = 'OK' }
+        if ($Result -eq 'FAIL') { $lvl = 'ERR'; $script:BenchmarkFailed = $true }
+        if ($Result -eq 'WARN') { $lvl = 'WARN' }
+        Write-R13Log $lvl ("BENCH [{0}] {1} :: {2} (stock: {3})" -f $Result, $Name, $Detail, $Baseline)
+    }
+
+    $link = Get-R13WlanInterfaces
+    $rate = 0.0
+    if ($link.ContainsKey('Transmit rate (Mbps)')) {
+        $rateStr = ([string]$link['Transmit rate (Mbps)'] -replace '[^0-9.]', '')
+        if ($rateStr) { $rate = [double]$rateStr }
+    }
+    if ($rate -ge 117) { Add-Check 'LINK-RATE' 'PASS' "TX $rate Mbps" 'same PHY ceiling (tie)' }
+    elseif ($rate -ge 65) { Add-Check 'LINK-RATE' 'WARN' "TX $rate Mbps below 117 snapshot target; PHY/MCS or AP width bound" 'same PHY ceiling (tie)' }
+    else { Add-Check 'LINK-RATE' 'FAIL' "TX $rate Mbps (need >=65 for stable 1080p headroom)" 'same PHY ceiling (tie)' }
+
+    $dnsCf = Measure-R13DnsMedian '1.1.1.1'
+    $dnsGo = Measure-R13DnsMedian '8.8.8.8'
+    $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1
+    $gw = ''
+    if ($null -ne $route) { $gw = [string]$route.NextHop }
+    $dnsGw = -1
+    if ($gw) { $dnsGw = Measure-R13DnsMedian $gw }
+    $dnsBest = $dnsCf
+    if ($dnsGo -ge 0 -and ($dnsBest -lt 0 -or $dnsGo -lt $dnsBest)) { $dnsBest = $dnsGo }
+    if ($dnsBest -ge 0 -and $dnsBest -le 50) { Add-Check 'DNS-MEDIAN' 'PASS' "best public median ${dnsBest}ms (CF $dnsCf / Google $dnsGo)" "router DNS measured $dnsGw ms" }
+    elseif ($dnsBest -gt 50) { Add-Check 'DNS-MEDIAN' 'FAIL' "best public median ${dnsBest}ms > 50ms" "router DNS measured $dnsGw ms" }
+    else { Add-Check 'DNS-MEDIAN' 'FAIL' 'all public resolvers unreachable' "router DNS measured $dnsGw ms" }
+
+    $doh = (Invoke-R13Native 'netsh.exe' 'dnsclient show encryption').Output
+    if ($doh -match 'cloudflare-dns\.com') { Add-Check 'DOH' 'PASS' 'Cloudflare DoH template registered' 'plain UDP/53 to router (blockable)' }
+    else { Add-Check 'DOH' 'FAIL' 'no DoH template registered' 'plain UDP/53 to router (blockable)' }
+
+    $dcW = Get-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting
+    if ($dcW -ge 0 -and $dcW -le 1) { Add-Check 'DC-WIRELESS' 'PASS' "DC wireless saving index $dcW" 'stock Medium (2)' }
+    else { Add-Check 'DC-WIRELESS' 'FAIL' "DC wireless saving index $dcW (Lecture target <=1)" 'stock Medium (2)' }
+
+    $dcA = Get-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting
+    if ($dcA -ge 0 -and $dcA -le 1) { Add-Check 'DC-ASPM' 'PASS' "DC PCIe ASPM index $dcA" 'stock Maximum savings (2)' }
+    else { Add-Check 'DC-ASPM' 'FAIL' "DC PCIe ASPM index $dcA (target <=1)" 'stock Maximum savings (2)' }
+
+    $nic = Get-R13Nic
+    $nicKey = $null
+    if ($null -ne $nic) { $nicKey = Get-R13NicKeyPath $nic }
+    $badRegs = @()
+    if ($nicKey) {
+        foreach ($n in $script:AntiStallReg.Keys) {
+            $v = (Get-ItemProperty $nicKey -Name $n -ErrorAction SilentlyContinue).$n
+            if ($null -ne $v -and [string]$v -ne '0') { $badRegs += $n }
+        }
+    }
+    if ($badRegs.Count -eq 0) { Add-Check 'REG-ANTI-STALL' 'PASS' 'all anti-stall values 0' 'driver defaults (LPS/ASPM on)' }
+    else { Add-Check 'REG-ANTI-STALL' 'FAIL' ("non-zero: " + ($badRegs -join ', ')) 'driver defaults (LPS/ASPM on)' }
+
+    $tcpTxt = (Invoke-R13Native 'netsh.exe' 'int tcp show supplemental').Output
+    if ($tcpTxt -match 'bbr2') { Add-Check 'TCP-BBR2' 'PASS' 'supplemental template BBR2' 'stock CUBIC' }
+    else { Add-Check 'TCP-BBR2' 'FAIL' 'BBR2 not found in supplemental templates' 'stock CUBIC' }
+    $ll = (Invoke-R13Native 'netsh.exe' 'int ipv4 show global').Output
+    if (($ll -match 'loopbacklargemtu\s*:\s*enabled') -and ($tcpTxt -match 'bbr2')) {
+        Add-Check 'LOOPBACK-LARGEMTU' 'WARN' 'BBR2 + loopback large MTU enabled (some loopback apps break on 24H2+); reported only, never auto-changed' 'n/a'
+    }
+
+    $probed = Test-R13PathMtu '8.8.8.8'
+    $ipf = Get-NetIPInterface -InterfaceAlias $script:NicName -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    $liveMtu = $(if ($null -ne $ipf) { [int]$ipf.NlMtu } else { -1 })
+    if ($probed -lt 576) { Add-Check 'MTU' 'WARN' "probe inconclusive ($probed), live $liveMtu" 'stock 1500 blind' }
+    elseif ($liveMtu -eq $probed) { Add-Check 'MTU' 'PASS' "live = probed $probed" 'stock 1500 blind' }
+    else { Add-Check 'MTU' 'FAIL' "live $liveMtu != probed $probed" 'stock 1500 blind' }
+
+    $gwPing = $(if ($gw) { Measure-R13PingStats $gw 8 } else { @{ Avg = -1; Jitter = -1; LossPct = 100 } })
+    $wanPing = Measure-R13PingStats '8.8.8.8' 8
+    if ($gwPing.LossPct -eq 0 -and $wanPing.LossPct -eq 0 -and $wanPing.Jitter -le 30) {
+        Add-Check 'PING-IDLE' 'PASS' ("GW avg $($gwPing.Avg)ms jitter $($gwPing.Jitter)ms | WAN avg $($wanPing.Avg)ms jitter $($wanPing.Jitter)ms loss GW$($gwPing.LossPct)%/WAN$($wanPing.LossPct)%") 'same path (tie unless stalls present)'
+    } else {
+        Add-Check 'PING-IDLE' 'FAIL' ("GW $($gwPing.Avg)ms/j$($gwPing.Jitter)/loss$($gwPing.LossPct)% WAN $($wanPing.Avg)ms/j$($wanPing.Jitter)/loss$($wanPing.LossPct)%") 'same path (tie unless stalls present)'
+    }
+
+    $loaded = Measure-R13LoadedPingRise
+    if ($loaded.RiseMs -ge 0 -and $loaded.RiseMs -le 60) { Add-Check 'PING-LOADED' 'PASS' ("rise $($loaded.RiseMs)ms grade $($loaded.Grade) (idle $($loaded.IdleAvg) -> loaded $($loaded.LoadedAvg))") 'CUBIC queue fills harder under load' }
+    elseif ($loaded.RiseMs -le 200) { Add-Check 'PING-LOADED' 'WARN' ("rise $($loaded.RiseMs)ms grade $($loaded.Grade)") 'CUBIC queue fills harder under load' }
+    elseif ($loaded.RiseMs -gt 200) { Add-Check 'PING-LOADED' 'FAIL' ("rise $($loaded.RiseMs)ms grade $($loaded.Grade) - bufferbloat") 'CUBIC queue fills harder under load' }
+    else { Add-Check 'PING-LOADED' 'WARN' 'loaded measurement inconclusive' 'CUBIC queue fills harder under load' }
+
+    $dl = Measure-R13DownloadBurst
+    if ($dl.Note -eq 'rate-limited by test endpoint; skipped') { Add-Check 'DOWNLOAD' 'WARN' 'endpoint rate-limited; skipped this run' 'same endpoint (tie)' }
+    elseif ($dl.Bps -ge 1250000) { Add-Check 'DOWNLOAD' 'PASS' ("{0:N0} B/s ({1:N2} MB/s)" -f $dl.Bps, ($dl.Bps / 1048576)) 'same path (tie unless stalls)' }
+    elseif ($dl.Bps -ge 0) { Add-Check 'DOWNLOAD' 'FAIL' ("{0:N0} B/s below 1.25 MB/s floor for 1080p headroom" -f $dl.Bps) 'same path (tie unless stalls)' }
+    else { Add-Check 'DOWNLOAD' 'WARN' ("measurement unavailable: $($dl.Note)") 'same path (tie)' }
+
+    $band = ''
+    if ($link.ContainsKey('Band')) { $band = [string]$link['Band'] }
+    $pp = Get-NetAdapterAdvancedProperty -Name $script:NicName -DisplayName 'Preferred Band' -ErrorAction SilentlyContinue
+    $want = $(if ($band -match '5') { '5G first' } else { '2.4G first' })
+    if ($null -ne $pp -and ([string]$pp.DisplayValue -like "*$want*")) { Add-Check 'PREFERBAND' 'PASS' ("band '$band' prefers '*$want*' (now $($pp.DisplayValue))") 'global 2.4G-first stickiness' }
+    elseif ($null -ne $pp) { Add-Check 'PREFERBAND' 'WARN' ("band '$band' but PreferBand='$($pp.DisplayValue)' want '*$want*'") 'global 2.4G-first stickiness' }
+
+    $dispDc = Get-R13PowerIndex 'dc' $script:DisplaySubgroup $script:VideoIdleSetting
+    if ($dispDc -eq 0) { Add-Check 'DISPLAY-DC' 'WARN' 'DC display timeout is Never (lecture mode); ensure LectureOff after lectures or battery drains' 'stock timeout' }
+
+    $drv = Get-R13WlanDriver
+    $drvOld = $false
+    try { if ($drv.Version) { $drvOld = ([version]$drv.Version -lt [version]$script:KnownLatestDriver) } } catch { $drvOld = $false }
+    if ($drvOld) { Add-Check 'DRIVER' 'WARN' "driver $($drv.Version) < known latest $($script:KnownLatestDriver); update manually from HP" 'same driver (tie)' }
+    else { Add-Check 'DRIVER' 'PASS' "driver $($drv.Version)" 'same driver (tie)' }
+
+    $fails = @($checks | Where-Object { $_['result'] -eq 'FAIL' }).Count
+    $warns = @($checks | Where-Object { $_['result'] -eq 'WARN' }).Count
+    $verdict = $(if ($script:BenchmarkFailed) { 'FAIL' } else { 'PASS' })
+    $summary = [ordered]@{ stamp = (Get-Date -Format 'yyyyMMdd-HHmmss'); release_version = $script:ReleaseVersion
+                           verdict = $verdict; fail_count = $fails; warn_count = $warns
+                           ac_power = [bool](Get-R13AcState); band = $band; checks = $checks }
+    $stamp = $summary.stamp
+    $outPath = Join-Path $script:BaseDir ("benchmark-{0}.json" -f $stamp)
+    try { $summary | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII -ErrorAction Stop }
+    catch { $outPath = Join-Path $env:TEMP ("benchmark-{0}.json" -f $stamp); $summary | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII }
+    Write-R13Log $(if ($verdict -eq 'FAIL') { 'ERR' } else { 'OK' }) ("BENCHMARK {0}: {1} FAIL / {2} WARN -> {3}" -f $verdict, $fails, $warns, $outPath)
+
+    if ($Remediate -and $script:BenchmarkFailed) {
+        Assert-R13Admin 'Benchmark -Remediate'
+        if (Get-R13AcState) {
+            $prof = $(if ($band -match '5') { 'Office' } else { 'Home' })
+            Write-R13Log 'ACT' "REMEDIATE: AC power - full re-apply of $prof profile (backup-first inside)"
+            Invoke-R13ApplyProfile $prof | Out-Null
+        } else {
+            Write-R13Log 'ACT' 'REMEDIATE: on battery - fixing power indexes only (no adapter restart mid-lecture); full apply deferred to AC'
+            Apply-R13PowerAcDcDefaults
+        }
+    }
+    return $summary
+}
+
+function Install-R13BenchmarkTask {
+    Assert-R13Admin 'InstallBenchmarkTask'
+    $scriptPath = $PSCommandPath
+    if (-not $scriptPath) { throw 'Cannot determine script path; run from a .ps1 file.' }
+    $taskName = 'NetForgeReach13DailyBench'
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"{0}`" -Mode Benchmark -Remediate" -f $scriptPath)
+    $trigDaily = New-ScheduledTaskTrigger -Daily -At '09:00'
+    $trigLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -RestartCount 1 -RestartInterval (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($trigDaily, $trigLogon) -Principal $principal -Settings $settings -Force | Out-Null
+    Write-R13Log 'OK' "Scheduled task '$taskName' installed (Daily 09:00 + AtLogOn, -Remediate, AC-guarded inside)."
+}
+
+function Uninstall-R13BenchmarkTask {
+    Assert-R13Admin 'UninstallBenchmarkTask'
+    Unregister-ScheduledTask -TaskName 'NetForgeReach13DailyBench' -Confirm:$false -ErrorAction SilentlyContinue
+    Write-R13Log 'OK' "Scheduled task 'NetForgeReach13DailyBench' removed (if present)."
+}
+# ----------------------------------------------------------------------------
+# 07-Dispatch.ps1 - elevation relaunch + mode dispatch (LAST module by design:
+# every function above must be defined before any top-level code runs).
+# ----------------------------------------------------------------------------
 
 function Invoke-R13EnsureElevated {
     # Ship-and-forget: mutating modes relaunch once through UAC instead of dying
-    # with "run as admin". Read-only modes (Audit/XdpProbe) never elevate.
-    # The scheduled Watcher task already runs Highest, so it never re-enters here;
-    # -ElevatedRelaunch is the loop guard for the manual relaunch path.
+    # with "run as admin". Read-only modes (Audit/XdpProbe/Benchmark without
+    # -Remediate) never elevate. Scheduled tasks already run Highest.
     if ($ElevatedRelaunch) { return }
-    if ($script:MutatingModes -notcontains $Mode) { return }
+    $needsAdmin = ($script:MutatingModes -contains $Mode) -or ($Mode -eq 'Benchmark' -and $Remediate)
+    if (-not $needsAdmin) { return }
     if (Test-R13Admin) { return }
     if (-not $PSCommandPath) {
         throw 'Not elevated and script path unknown (pasted session?). Save as .ps1 and re-run from a file, or open Terminal (Admin).'
@@ -928,6 +1146,7 @@ function Invoke-R13EnsureElevated {
                '-WatchIntervalSeconds', [string]$WatchIntervalSeconds, '-ElevatedRelaunch')
     if ($BackupPath) { $parts += @('-BackupPath', ('"{0}"' -f $BackupPath)) }
     if ($RestoreImportedRegistry) { $parts += '-RestoreImportedRegistry' }
+    if ($Remediate) { $parts += '-Remediate' }
     if ($HomeSsidHint) { $parts += @('-HomeSsidHint', ('"{0}"' -f $HomeSsidHint)) }
     if ($OfficeSsidHint) { $parts += @('-OfficeSsidHint', ('"{0}"' -f $OfficeSsidHint)) }
     $argLine = $parts -join ' '
@@ -942,16 +1161,24 @@ Initialize-R13BaseDir | Out-Null
 Invoke-R13EnsureElevated
 Write-R13Log 'ACT' ("NetForge-Reach13 v{0} mode={1} nic={2} host={3} user={4} admin={5} base={6}{7}" -f $script:ReleaseVersion, $Mode, $NicName, $env:COMPUTERNAME, $env:USERNAME, (Test-R13Admin), $script:BaseDir, $(if ($script:BaseFallback) { ' (TEMP fallback)' } else { '' }))
 switch ($Mode) {
-    'Audit'                { Invoke-R13Audit | Out-Null }
-    'XdpProbe'             { Invoke-R13XdpProbe | Out-Null }
-    'ApplyHome'            { Invoke-R13ApplyProfile 'Home' | Out-Null }
-    'ApplyOffice'          { Invoke-R13ApplyProfile 'Office' | Out-Null }
-    'LectureOn'            { Invoke-R13Lecture -On }
-    'LectureOff'           { Invoke-R13Lecture }
-    'Restore'              { Invoke-R13Restore }
-    'Watch'                { Invoke-R13Watch }
-    'InstallWatcherTask'   { Install-R13WatcherTask }
-    'UninstallWatcherTask' { Uninstall-R13WatcherTask }
-    'Uninstall'            { Invoke-R13Uninstall }
+    'Audit'                  { Invoke-R13Audit | Out-Null }
+    'XdpProbe'               { Invoke-R13XdpProbe | Out-Null }
+    'ApplyHome'              { Invoke-R13ApplyProfile 'Home' | Out-Null }
+    'ApplyOffice'            { Invoke-R13ApplyProfile 'Office' | Out-Null }
+    'LectureOn'              { Invoke-R13Lecture -On }
+    'LectureOff'             { Invoke-R13Lecture }
+    'Restore'                { Invoke-R13Restore }
+    'Watch'                  { Invoke-R13Watch }
+    'InstallWatcherTask'     { Install-R13WatcherTask }
+    'UninstallWatcherTask'   { Uninstall-R13WatcherTask }
+    'Uninstall'              { Invoke-R13Uninstall }
+    'Benchmark'              { Invoke-R13Benchmark | Out-Null }
+    'InstallBenchmarkTask'   { Install-R13BenchmarkTask }
+    'UninstallBenchmarkTask' { Uninstall-R13BenchmarkTask }
 }
 Write-R13Log 'ACT' "Done: $Mode"
+if ($script:BenchmarkFailed) {
+    Write-R13Log 'ERR' 'Benchmark verdict FAIL (see benchmark-*.json). Exit code 1.'
+    exit 1
+}
+exit 0

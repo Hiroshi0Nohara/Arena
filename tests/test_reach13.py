@@ -121,8 +121,20 @@ class PowerShellContractTests(unittest.TestCase):
         self.assertNotIn("function ", head)
 
     def test_required_modes_present(self):
-        for m in ["'Audit'", "'ApplyHome'", "'ApplyOffice'", "'LectureOn'", "'Restore'", "'Watch'", "'XdpProbe'", "'Uninstall'"]:
+        for m in ["'Audit'", "'ApplyHome'", "'ApplyOffice'", "'LectureOn'", "'Restore'", "'Watch'", "'XdpProbe'", "'Uninstall'", "'Benchmark'", "'InstallBenchmarkTask'"]:
             self.assertIn(m, self.text)
+
+    def test_benchmark_tokens(self):
+        for token in [
+            "speed.cloudflare.com/__down?bytes=",
+            "Measure-R13LoadedPingRise",
+            "Measure-R13DownloadBurst",
+            "NetForgeReach13DailyBench",
+            "BENCHMARK",
+            "bufferbloat",
+            "-Remediate",
+        ]:
+            self.assertIn(token, self.text)
 
     def test_ship_hardening_tokens(self):
         for token in [

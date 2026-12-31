@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import audit_snapshot  # noqa: E402
+import benchmark  # noqa: E402
 
 SNAP = ROOT / "fixtures" / "sample_snapshot.json"
 
@@ -23,6 +24,18 @@ SNAP = ROOT / "fixtures" / "sample_snapshot.json"
 def build_report():
     snap = json.loads(SNAP.read_text(encoding="utf-8"))
     return audit_snapshot.audit(snap)
+
+
+def build_benchmark():
+    snap = json.loads(SNAP.read_text(encoding="utf-8"))
+    matrix = benchmark.run_matrix(365)
+    return {
+        "snapshot_dns_vs_stock": benchmark.score_snapshot(snap)["dns_vs_stock"],
+        "matrix_all_pass": matrix["all_pass"],
+        "violations": len(matrix["violations"]),
+        "per_scenario": {k: {"wins": v["wins"], "losses": v["losses"], "factors": v["factors"]}
+                         for k, v in matrix["scenario_verdicts"].items()},
+    }
 
 
 def render_html(report):
@@ -65,6 +78,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(render_html(build_report()), "text/html; charset=utf-8")
         elif self.path == "/api/report.json":
             self._send(json.dumps(build_report(), indent=2))
+        elif self.path == "/api/benchmark.json":
+            self._send(json.dumps(build_benchmark(), indent=2))
         elif self.path == "/health":
             self._send(json.dumps({"status": "ok", "service": "netforge-reach13-dashboard"}))
         else:

@@ -226,8 +226,9 @@ function Invoke-R13Uninstall {
     # separate install with its own Uninstall-NetForge.cmd) and does NOT delete
     # backup bundles - those are the user's restore history.
     Assert-R13Admin 'Uninstall'
-    Write-R13Log 'ACT' 'UNINSTALL: removing watcher task, then restoring recorded values...'
+    Write-R13Log 'ACT' 'UNINSTALL: removing watcher + daily-benchmark tasks, then restoring recorded values...'
     try { Uninstall-R13WatcherTask } catch { Write-R13Log 'WARN' ("Watcher task removal: " + $_.Exception.Message) }
+    try { Uninstall-R13BenchmarkTask } catch { Write-R13Log 'WARN' ("Benchmark task removal: " + $_.Exception.Message) }
     Invoke-R13Restore
     Write-R13Log 'OK' 'Uninstall complete. Backups retained under the Backup root; reboot once to latch adapter values.'
 }

@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-31T21:07:04Z",
+  "timestamp_utc": "2026-12-31T21:12:47Z",
   "root_dir": "/home/user/Arena",
   "node": "v22.22.3",
   "npm": "10.9.8",
@@ -12,5 +12,5 @@
   "git": "git version 2.39.5",
   "chromium": "missing",
   "egress_npm": "open",
-  "egress_pypi": "blocked"
+  "egress_pypi": "open"
 }

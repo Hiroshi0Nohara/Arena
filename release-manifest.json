@@ -1,30 +1,30 @@
 {
   "product": "NetForge-Reach13",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "built_utc": "2026-12-31",
-  "zip": "NetForge-Reach13-1.1.0.zip",
-  "zip_sha256": "5ffc0737db771af4a8c3db5b3467739428f705857157c53ba2a98f5008ff7bb3",
-  "zip_bytes": 29976,
+  "zip": "NetForge-Reach13-1.2.0.zip",
+  "zip_sha256": "8eab084366de33516a8422899fc8c4755b82359708aa52b498beecf677351f60",
+  "zip_bytes": 34683,
   "files": [
     {
       "path": "NetForge-Reach13.ps1",
-      "sha256": "7466e44ac695044da8287cbd0bbbd5955b6096649e7f145eefb5f26edfdff1a1",
-      "bytes": 56721
+      "sha256": "93fe1d364678f8272e76f18022ffa1c7a15f0fbbf26274183b9185ec1dd19ad2",
+      "bytes": 72326
     },
     {
       "path": "README.md",
-      "sha256": "80945041facc843e246d19ad4cd0b00821112990ad85909b110fe696257d2014",
-      "bytes": 6391
+      "sha256": "9e11a5f84502e9cf03dc41f9fa2614653de423b9ad9cf2be7e14107752bd2bde",
+      "bytes": 6729
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "sha256": "9ac005cad2ce1b843bb8e6620da090ee17a5a1dcaea7647080e56752f72caa39",
-      "bytes": 4744
+      "sha256": "24428e4a91f63aa873362279b8f12caa202cd6931df0786177189c6612120b87",
+      "bytes": 5232
     },
     {
       "path": "docs/REACH13_EVIDENCE.md",
-      "sha256": "3e49d489d53501be2583d74b1217a193f4348c8e3ab03d35d623479b749e7ff7",
-      "bytes": 9375
+      "sha256": "abfa48e43b1c6e0b364d5ba99bae3eae0102296a5cd2d74e7002dae048d94506",
+      "bytes": 10311
     },
     {
       "path": "docs/XDP_EBPF_VERDICT.md",

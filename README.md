@@ -12,7 +12,7 @@ with backup + read-back verification, and an XDP/eBPF probe (see
 
 ## Run it (in this order, on your PC)
 
-Copy `NetForge-Reach13.ps1` anywhere (e.g. Desktop). **v1.1.0 ship-and-forget:**
+Copy `NetForge-Reach13.ps1` anywhere (e.g. Desktop). **v1.2.0 ship-and-forget:**
 mutating modes auto-relaunch through UAC when not elevated — no more "run as
 admin" dead ends. Read-only modes (Audit/XdpProbe) never elevate.
 
@@ -36,6 +36,10 @@ powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode LectureOff
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode InstallWatcherTask
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Watch        # or run manually
 
+# 5b. Daily self-check (the PC tests itself - you never run tests):
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Benchmark            # on-demand, read-only, exit 1 on FAIL
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode InstallBenchmarkTask  # daily 09:00 + logon, -Remediate (AC-guarded)
+
 # 6. Undo everything recorded in the newest backup (Restore), or full removal (Uninstall:
 #    watcher task removed + recorded values restored; backups and C:\NetForge untouched)
 powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Restore
@@ -49,7 +53,7 @@ Backups: `C:\NetForgeReach13\Backup\<stamp>\`
 Optional on-PC lint (needs internet once, PowerShell 5.1 OK):
 `Install-Module PSScriptAnalyzer -Scope CurrentUser; Invoke-ScriptAnalyzer .\NetForge-Reach13.ps1`
 
-Release zip: `dist/NetForge-Reach13-1.1.0.zip` (built by `tools/package_release.py`,
+Release zip: `dist/NetForge-Reach13-1.2.0.zip` (built by `tools/package_release.py`,
 SHA-256 recorded in `release-manifest.json`).
 
 ## What changes vs the 2022 script (the short list)
