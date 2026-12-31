@@ -68,20 +68,35 @@ function Invoke-R13Native {
     param([string]$File, [string]$Arguments)
     $tmpOut = Join-Path $env:TEMP ('r13_out_' + [guid]::NewGuid().ToString('N') + '.txt')
     $tmpErr = Join-Path $env:TEMP ('r13_err_' + [guid]::NewGuid().ToString('N') + '.txt')
-    $proc = Start-Process -FilePath $File -ArgumentList $Arguments -NoNewWindow -Wait -PassThru `
-              -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
+    try {
+        # No -NoNewWindow: it conflicts with redirected handles on some builds;
+        # redirection alone already suppresses the console window.
+        $proc = Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru `
+                  -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr -ErrorAction Stop
+    } catch {
+        return @{ ExitCode = -1; Output = ("LAUNCH-FAILED {0} {1} :: {2}" -f $File, $Arguments, $_.Exception.Message) }
+    }
     $out = ''
     $err = ''
     if (Test-Path $tmpOut) { $out = Get-Content $tmpOut -Raw -ErrorAction SilentlyContinue; Remove-Item $tmpOut -Force -ErrorAction SilentlyContinue }
     if (Test-Path $tmpErr) { $err = Get-Content $tmpErr -Raw -ErrorAction SilentlyContinue; Remove-Item $tmpErr -Force -ErrorAction SilentlyContinue }
     if ($null -eq $out) { $out = '' }
     if ($null -eq $err) { $err = '' }
-    return @{ ExitCode = $proc.ExitCode; Output = ($out + $err) }
+    $code = $proc.ExitCode
+    if ($null -eq $code) { $code = -1 }
+    return @{ ExitCode = $code; Output = ($out + $err) }
 }
 
 function Get-R13Nic {
     $nic = Get-NetAdapter -Name $script:NicName -ErrorAction SilentlyContinue
-    if ($null -eq $nic) { $nic = Get-NetAdapter -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if ($null -eq $nic) {
+        # Fallback must stay on a wireless adapter: blindly taking the first
+        # adapter could select vEthernet/loopback and aim registry writes at
+        # the wrong device. Match by description (RTL8822CE / Wireless / Wi-Fi).
+        $nic = Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object { $_.InterfaceDescription -match 'RTL8822CE|Wireless|Wi-Fi|802\.11' } |
+            Select-Object -First 1
+    }
     return $nic
 }
 

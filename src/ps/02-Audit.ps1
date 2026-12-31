@@ -33,7 +33,10 @@ function Test-R13PathMtu {
     while ($lo -le $hi) {
         $mid = [int](($lo + $hi) / 2)
         $r = Invoke-R13Native 'ping.exe' ("-4 -n 1 -w 900 -f -l $mid $Target")
-        if ($r.Output -match 'Reply from') { $best = $mid; $lo = $mid + 1 } else { $hi = $mid - 1 }
+        # 'Reply from' also appears on unreachable/expired errors - require a
+        # real data reply and exclude error replies, or the probe overstates MTU.
+        $okReply = ($r.Output -match 'bytes=\d+') -and ($r.Output -notmatch 'unreachable|expired|timed out')
+        if ($okReply) { $best = $mid; $lo = $mid + 1 } else { $hi = $mid - 1 }
     }
     if ($best -lt 0) { return -1 }
     return $best + 28
@@ -140,13 +143,13 @@ function Invoke-R13Audit {
     if ($null -ne $nic) { $nicKey = Get-R13NicKeyPath $nic }
     $regSnap = @{}
     if ($nicKey) {
-        foreach ($n in @('bFwCtrlLPS','bLeisurePs','bLowPowerEnable','Scan_IPSEnable','PciASPM','L1Support','L1OffSupport','ClkReqSupport','RxReorder_PendTime','WirelessMode','HTMode')) {
+        foreach ($n in @($script:AntiStallReg.Keys) + @('WirelessMode','HTMode')) {
             $v = (Get-ItemProperty $nicKey -Name $n -ErrorAction SilentlyContinue).$n
             if ($null -ne $v) { $regSnap[$n] = [string]$v }
         }
     }
     $report.nic_reg_subset = $regSnap
-    $stallOn = @($regSnap.Keys | Where-Object { $regSnap[$_] -ne '0' -and $_ -in @('bFwCtrlLPS','bLeisurePs','bLowPowerEnable','Scan_IPSEnable','PciASPM','L1Support','L1OffSupport','ClkReqSupport') })
+    $stallOn = @($regSnap.Keys | Where-Object { $regSnap[$_] -ne '0' -and $_ -in @($script:AntiStallReg.Keys) })
     if ($stallOn.Count -gt 0) {
         Add-Finding 'ANTI-STALL-REGS' 'high' ("Anti-stall registry values are NOT all zero: $($stallOn -join ', ') = $(($stallOn | ForEach-Object { $regSnap[$_] }) -join ','). ApplyHome/ApplyOffice set them to 0 with backup.")
     } else {

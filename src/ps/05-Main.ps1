@@ -6,11 +6,29 @@
 # ----------------------------------------------------------------------------
 
 function Get-R13AcState {
+    # Win32_Battery.BatteryStatus: 1=Discharging 2=OnAC 3=FullyCharged 4=Low
+    # 5=Critical 6=Charging 7=ChargingHigh 8=ChargingLow 9=ChargingCritical
+    # 10=Undefined 11=PartiallyCharged. Treating only 2 as AC misreads a full
+    # battery on mains (3) or charging states (6-9) as 'on battery'.
     try {
         $b = Get-CimInstance Win32_Battery -ErrorAction Stop | Select-Object -First 1
-        if ($null -ne $b) { return ([int]$b.BatteryStatus -eq 2) }
+        if ($null -ne $b) { return ([int]$b.BatteryStatus -in @(2, 3, 6, 7, 8, 9, 11)) }
     } catch { }
     return $true
+}
+
+function Set-R13WatcherBand {
+    param([bool]$IsOffice)
+    $tok = $(if ($IsOffice) { '5G first' } else { '2.4G first' })
+    $pp = Get-NetAdapterAdvancedProperty -Name $script:NicName -DisplayName 'Preferred Band' -ErrorAction SilentlyContinue
+    if ($null -ne $pp -and ([string]$pp.DisplayValue -like "*$tok*")) {
+        Write-R13Log 'ACT' ("Preferred Band already '{0}' - no set, no adapter restart." -f $pp.DisplayValue)
+        return
+    }
+    if (Set-R13AdvancedGuarded 'Preferred Band' $tok) {
+        try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3 }
+        catch { Write-R13Log 'WARN' ("Watcher adapter restart failed: " + $_.Exception.Message) }
+    }
 }
 
 function Invoke-R13WatchStep {
@@ -33,20 +51,12 @@ function Invoke-R13WatchStep {
     if ($ac) {
         Set-R13PowerIndex 'ac' $script:WirelessSubgroup $script:WirelessSetting 0 'WirelessAdapter' | Out-Null
         Set-R13PowerIndex 'ac' $script:PcieSubgroup $script:AspmSetting 0 'PCIeASPM' | Out-Null
-        $tok = $(if ($isOffice) { '5G first' } else { '2.4G first' })
-        if (Set-R13AdvancedGuarded 'Preferred Band' $tok) {
-            try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3 }
-            catch { Write-R13Log 'WARN' ("Watcher adapter restart failed: " + $_.Exception.Message) }
-        }
+        Set-R13WatcherBand $isOffice
     } else {
         Write-R13Log 'ACT' 'On battery: applying Lecture DC indexes (display/sleep timeouts untouched by watcher - use -Mode LectureOn explicitly).'
         Set-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting 1 'WirelessAdapter' | Out-Null
         Set-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting 1 'PCIeASPM' | Out-Null
-        $tok = $(if ($isOffice) { '5G first' } else { '2.4G first' })
-        if (Set-R13AdvancedGuarded 'Preferred Band' $tok) {
-            try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3 }
-            catch { Write-R13Log 'WARN' ("Watcher adapter restart failed: " + $_.Exception.Message) }
-        }
+        Set-R13WatcherBand $isOffice
     }
     return $sig
 }

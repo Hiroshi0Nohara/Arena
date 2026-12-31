@@ -27,9 +27,16 @@ function Invoke-R13EnsureElevated {
     if ($OfficeSsidHint) { $parts += @('-OfficeSsidHint', ('"{0}"' -f $OfficeSsidHint)) }
     $argLine = $parts -join ' '
     Write-R13Log 'ACT' "Mode $Mode needs elevation - relaunching via UAC: powershell.exe $argLine"
-    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru
-    Write-R13Log 'ACT' "Elevated instance finished with exit code $($proc.ExitCode). Original non-elevated instance exits now."
-    exit ([int]$proc.ExitCode)
+    try {
+        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru -ErrorAction Stop
+    } catch {
+        Write-R13Log 'ERR' ("Elevation was cancelled or denied ({0}). Re-run from Terminal (Admin) if you want this mode." -f $_.Exception.Message)
+        exit 1
+    }
+    $code = $proc.ExitCode
+    if ($null -eq $code) { $code = -1 }
+    Write-R13Log 'ACT' "Elevated instance finished with exit code $code. Original non-elevated instance exits now."
+    exit ([int]$code)
 }
 
 # ------------------------------- dispatch -----------------------------------

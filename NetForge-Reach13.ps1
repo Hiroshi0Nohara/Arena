@@ -1,13 +1,13 @@
 # NetForge-Reach13.ps1 - BUILT FILE, do not edit directly.
 # Source modules: src/ps modules + embedded daemon C# (src/daemon/NetForge.cs) via tools/build_ps1.py via tools/build_ps1.py
-# 00-Header.ps1 sha256:1b9db478862897d9 | 01-Util.ps1 sha256:ee0ffff66552297b | 02-Audit.ps1 sha256:d33089594af59fdf | 03-Profiles.ps1 sha256:bea00bd57b93290d | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:33f4df70eba9ebcb | 06-Benchmark.ps1 sha256:ee8b3bf7dd060fe2 | 08-Daemon.ps1 sha256:1bf145596be09686 | 09-EbpfXdp.ps1 sha256:b8021328b525678f | 10-DaemonEmbed.ps1 sha256:25846e05d6352b4d | 11-InstallAll.ps1 sha256:60356f7e4c6e4ecc | 07-Dispatch.ps1 sha256:7ea00ee820dee740
+# 00-Header.ps1 sha256:516a27eb2de5ac5d | 01-Util.ps1 sha256:577676822370e013 | 02-Audit.ps1 sha256:9a26f716f250565f | 03-Profiles.ps1 sha256:bea00bd57b93290d | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:974b514485e6e00e | 06-Benchmark.ps1 sha256:ee8b3bf7dd060fe2 | 08-Daemon.ps1 sha256:1bf145596be09686 | 09-EbpfXdp.ps1 sha256:f6886400a98891ce | 10-DaemonEmbed.ps1 sha256:25846e05d6352b4d | 11-InstallAll.ps1 sha256:60356f7e4c6e4ecc | 07-Dispatch.ps1 sha256:c3e5157cce798368
 # ============================================================================
 # NetForge-Reach13 - true-nature upgrade of the 2022 NetForge PS1 installer
 # Target : Windows 11 Pro 26H2 (26300.10251) | HP EliteBook 845 G8 (5850U)
 #          Realtek RTL8822CE PCI\VEN_10EC&DEV_C822&SUBSYS_85F7103C
 # Runtime: Windows PowerShell 5.1 ONLY (no PS7 syntax anywhere in this file)
 # Design : Audit (read-only) -> backup bundle -> apply profile -> read-back verify
-#          The companion NetForge C# daemon in C:\NetForge is left untouched.
+#          Includes embedded NetForge C# access daemon (10-DaemonEmbed) + custom XDP/eBPF ladder (09).
 # ============================================================================
 [CmdletBinding()]
 param(
@@ -26,7 +26,7 @@ param(
     [switch]$SkipEbpfXdp
 )
 
-$script:ReleaseVersion = '1.5.0'
+$script:ReleaseVersion = '1.5.1'
 $script:BenchmarkFailed = $false
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'
@@ -154,20 +154,35 @@ function Invoke-R13Native {
     param([string]$File, [string]$Arguments)
     $tmpOut = Join-Path $env:TEMP ('r13_out_' + [guid]::NewGuid().ToString('N') + '.txt')
     $tmpErr = Join-Path $env:TEMP ('r13_err_' + [guid]::NewGuid().ToString('N') + '.txt')
-    $proc = Start-Process -FilePath $File -ArgumentList $Arguments -NoNewWindow -Wait -PassThru `
-              -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
+    try {
+        # No -NoNewWindow: it conflicts with redirected handles on some builds;
+        # redirection alone already suppresses the console window.
+        $proc = Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru `
+                  -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr -ErrorAction Stop
+    } catch {
+        return @{ ExitCode = -1; Output = ("LAUNCH-FAILED {0} {1} :: {2}" -f $File, $Arguments, $_.Exception.Message) }
+    }
     $out = ''
     $err = ''
     if (Test-Path $tmpOut) { $out = Get-Content $tmpOut -Raw -ErrorAction SilentlyContinue; Remove-Item $tmpOut -Force -ErrorAction SilentlyContinue }
     if (Test-Path $tmpErr) { $err = Get-Content $tmpErr -Raw -ErrorAction SilentlyContinue; Remove-Item $tmpErr -Force -ErrorAction SilentlyContinue }
     if ($null -eq $out) { $out = '' }
     if ($null -eq $err) { $err = '' }
-    return @{ ExitCode = $proc.ExitCode; Output = ($out + $err) }
+    $code = $proc.ExitCode
+    if ($null -eq $code) { $code = -1 }
+    return @{ ExitCode = $code; Output = ($out + $err) }
 }
 
 function Get-R13Nic {
     $nic = Get-NetAdapter -Name $script:NicName -ErrorAction SilentlyContinue
-    if ($null -eq $nic) { $nic = Get-NetAdapter -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if ($null -eq $nic) {
+        # Fallback must stay on a wireless adapter: blindly taking the first
+        # adapter could select vEthernet/loopback and aim registry writes at
+        # the wrong device. Match by description (RTL8822CE / Wireless / Wi-Fi).
+        $nic = Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object { $_.InterfaceDescription -match 'RTL8822CE|Wireless|Wi-Fi|802\.11' } |
+            Select-Object -First 1
+    }
     return $nic
 }
 
@@ -359,7 +374,10 @@ function Test-R13PathMtu {
     while ($lo -le $hi) {
         $mid = [int](($lo + $hi) / 2)
         $r = Invoke-R13Native 'ping.exe' ("-4 -n 1 -w 900 -f -l $mid $Target")
-        if ($r.Output -match 'Reply from') { $best = $mid; $lo = $mid + 1 } else { $hi = $mid - 1 }
+        # 'Reply from' also appears on unreachable/expired errors - require a
+        # real data reply and exclude error replies, or the probe overstates MTU.
+        $okReply = ($r.Output -match 'bytes=\d+') -and ($r.Output -notmatch 'unreachable|expired|timed out')
+        if ($okReply) { $best = $mid; $lo = $mid + 1 } else { $hi = $mid - 1 }
     }
     if ($best -lt 0) { return -1 }
     return $best + 28
@@ -466,13 +484,13 @@ function Invoke-R13Audit {
     if ($null -ne $nic) { $nicKey = Get-R13NicKeyPath $nic }
     $regSnap = @{}
     if ($nicKey) {
-        foreach ($n in @('bFwCtrlLPS','bLeisurePs','bLowPowerEnable','Scan_IPSEnable','PciASPM','L1Support','L1OffSupport','ClkReqSupport','RxReorder_PendTime','WirelessMode','HTMode')) {
+        foreach ($n in @($script:AntiStallReg.Keys) + @('WirelessMode','HTMode')) {
             $v = (Get-ItemProperty $nicKey -Name $n -ErrorAction SilentlyContinue).$n
             if ($null -ne $v) { $regSnap[$n] = [string]$v }
         }
     }
     $report.nic_reg_subset = $regSnap
-    $stallOn = @($regSnap.Keys | Where-Object { $regSnap[$_] -ne '0' -and $_ -in @('bFwCtrlLPS','bLeisurePs','bLowPowerEnable','Scan_IPSEnable','PciASPM','L1Support','L1OffSupport','ClkReqSupport') })
+    $stallOn = @($regSnap.Keys | Where-Object { $regSnap[$_] -ne '0' -and $_ -in @($script:AntiStallReg.Keys) })
     if ($stallOn.Count -gt 0) {
         Add-Finding 'ANTI-STALL-REGS' 'high' ("Anti-stall registry values are NOT all zero: $($stallOn -join ', ') = $(($stallOn | ForEach-Object { $regSnap[$_] }) -join ','). ApplyHome/ApplyOffice set them to 0 with backup.")
     } else {
@@ -910,11 +928,29 @@ function Invoke-R13XdpProbe {
 # ----------------------------------------------------------------------------
 
 function Get-R13AcState {
+    # Win32_Battery.BatteryStatus: 1=Discharging 2=OnAC 3=FullyCharged 4=Low
+    # 5=Critical 6=Charging 7=ChargingHigh 8=ChargingLow 9=ChargingCritical
+    # 10=Undefined 11=PartiallyCharged. Treating only 2 as AC misreads a full
+    # battery on mains (3) or charging states (6-9) as 'on battery'.
     try {
         $b = Get-CimInstance Win32_Battery -ErrorAction Stop | Select-Object -First 1
-        if ($null -ne $b) { return ([int]$b.BatteryStatus -eq 2) }
+        if ($null -ne $b) { return ([int]$b.BatteryStatus -in @(2, 3, 6, 7, 8, 9, 11)) }
     } catch { }
     return $true
+}
+
+function Set-R13WatcherBand {
+    param([bool]$IsOffice)
+    $tok = $(if ($IsOffice) { '5G first' } else { '2.4G first' })
+    $pp = Get-NetAdapterAdvancedProperty -Name $script:NicName -DisplayName 'Preferred Band' -ErrorAction SilentlyContinue
+    if ($null -ne $pp -and ([string]$pp.DisplayValue -like "*$tok*")) {
+        Write-R13Log 'ACT' ("Preferred Band already '{0}' - no set, no adapter restart." -f $pp.DisplayValue)
+        return
+    }
+    if (Set-R13AdvancedGuarded 'Preferred Band' $tok) {
+        try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3 }
+        catch { Write-R13Log 'WARN' ("Watcher adapter restart failed: " + $_.Exception.Message) }
+    }
 }
 
 function Invoke-R13WatchStep {
@@ -937,20 +973,12 @@ function Invoke-R13WatchStep {
     if ($ac) {
         Set-R13PowerIndex 'ac' $script:WirelessSubgroup $script:WirelessSetting 0 'WirelessAdapter' | Out-Null
         Set-R13PowerIndex 'ac' $script:PcieSubgroup $script:AspmSetting 0 'PCIeASPM' | Out-Null
-        $tok = $(if ($isOffice) { '5G first' } else { '2.4G first' })
-        if (Set-R13AdvancedGuarded 'Preferred Band' $tok) {
-            try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3 }
-            catch { Write-R13Log 'WARN' ("Watcher adapter restart failed: " + $_.Exception.Message) }
-        }
+        Set-R13WatcherBand $isOffice
     } else {
         Write-R13Log 'ACT' 'On battery: applying Lecture DC indexes (display/sleep timeouts untouched by watcher - use -Mode LectureOn explicitly).'
         Set-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting 1 'WirelessAdapter' | Out-Null
         Set-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting 1 'PCIeASPM' | Out-Null
-        $tok = $(if ($isOffice) { '5G first' } else { '2.4G first' })
-        if (Set-R13AdvancedGuarded 'Preferred Band' $tok) {
-            try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3 }
-            catch { Write-R13Log 'WARN' ("Watcher adapter restart failed: " + $_.Exception.Message) }
-        }
+        Set-R13WatcherBand $isOffice
     }
     return $sig
 }
@@ -1381,10 +1409,10 @@ function Get-R13EbpfXdpStatus {
         ebpf_svc = $(if ($null -ne $ebpfSvc) { [string]$ebpfSvc.Status } else { 'absent' })
         xdp_svc = $(if ($null -ne $xdpSvc) { [string]$xdpSvc.Status } else { 'absent' })
         ebpfcore_driver = $(if ($coreState) { $coreState } else { 'absent' })
-        xdpcfg_present = [bool](Get-Command 'xdpcfg.exe' -ErrorAction SilentlyContinue)
+        xdpcfg_present = [bool]((Get-Command 'xdpcfg.exe' -ErrorAction SilentlyContinue) -or (Find-R13FileUnder 'C:\Program Files\xdp' 'xdpcfg.exe'))
         testsigning_on = [bool]$testSigning
         secure_boot = $sb
-        netsh_ebpf_responds = ($showProg.Output -match 'ID|program')
+        netsh_ebpf_responds = ($showProg.Output -match 'Pins|Links\s+Mode')
         r13_program_loaded = [bool]$progLoaded
         ebpf_pinned = 'v1.8.0 ebpf-for-windows.x64.1.8.0.msi'
         xdp_channel = 'aka.ms/xdp-v1.msi ADDLOCAL=xdp_ebpf'
@@ -1506,7 +1534,7 @@ function Install-R13EbpfXdp {
     $setupPs1 = Find-R13FileUnder $xdpRoot 'xdp-setup.ps1'
     if ($setupPs1) {
         $su = Invoke-R13Native 'powershell.exe' ("-NoProfile -ExecutionPolicy Bypass -File `"{0}`" -Install xdp_ebpf" -f $setupPs1)
-        Write-R13Log 'ACT' ("xdp-setup -Install xdp_ebpf exit={0} output: {1}" -f $su.ExitCode, (($su.Output -replace "`r|`n", ' ').Trim().Substring(0, [Math]::Min(300, ($su.Output -replace "`r|`n", ' ').Trim().Length))))
+        Write-R13Log 'ACT' ("xdp-setup -Install xdpebpf exit={0} output: {1}" -f $su.ExitCode, (($su.Output -replace "`r|`n", ' ').Trim().Substring(0, [Math]::Min(300, ($su.Output -replace "`r|`n", ' ').Trim().Length))))
     } else { Write-R13Log 'SKIP' 'xdp-setup.ps1 not found under Program Files\xdp (MSI path already registers components).' }
 
     # Rung 5 (signing ladder) is checked before load: drivers must be loadable.
@@ -3617,9 +3645,16 @@ function Invoke-R13EnsureElevated {
     if ($OfficeSsidHint) { $parts += @('-OfficeSsidHint', ('"{0}"' -f $OfficeSsidHint)) }
     $argLine = $parts -join ' '
     Write-R13Log 'ACT' "Mode $Mode needs elevation - relaunching via UAC: powershell.exe $argLine"
-    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru
-    Write-R13Log 'ACT' "Elevated instance finished with exit code $($proc.ExitCode). Original non-elevated instance exits now."
-    exit ([int]$proc.ExitCode)
+    try {
+        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru -ErrorAction Stop
+    } catch {
+        Write-R13Log 'ERR' ("Elevation was cancelled or denied ({0}). Re-run from Terminal (Admin) if you want this mode." -f $_.Exception.Message)
+        exit 1
+    }
+    $code = $proc.ExitCode
+    if ($null -eq $code) { $code = -1 }
+    Write-R13Log 'ACT' "Elevated instance finished with exit code $code. Original non-elevated instance exits now."
+    exit ([int]$code)
 }
 
 # ------------------------------- dispatch -----------------------------------

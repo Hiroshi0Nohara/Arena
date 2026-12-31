@@ -77,10 +77,10 @@ function Get-R13EbpfXdpStatus {
         ebpf_svc = $(if ($null -ne $ebpfSvc) { [string]$ebpfSvc.Status } else { 'absent' })
         xdp_svc = $(if ($null -ne $xdpSvc) { [string]$xdpSvc.Status } else { 'absent' })
         ebpfcore_driver = $(if ($coreState) { $coreState } else { 'absent' })
-        xdpcfg_present = [bool](Get-Command 'xdpcfg.exe' -ErrorAction SilentlyContinue)
+        xdpcfg_present = [bool]((Get-Command 'xdpcfg.exe' -ErrorAction SilentlyContinue) -or (Find-R13FileUnder 'C:\Program Files\xdp' 'xdpcfg.exe'))
         testsigning_on = [bool]$testSigning
         secure_boot = $sb
-        netsh_ebpf_responds = ($showProg.Output -match 'ID|program')
+        netsh_ebpf_responds = ($showProg.Output -match 'Pins|Links\s+Mode')
         r13_program_loaded = [bool]$progLoaded
         ebpf_pinned = 'v1.8.0 ebpf-for-windows.x64.1.8.0.msi'
         xdp_channel = 'aka.ms/xdp-v1.msi ADDLOCAL=xdp_ebpf'
@@ -202,7 +202,7 @@ function Install-R13EbpfXdp {
     $setupPs1 = Find-R13FileUnder $xdpRoot 'xdp-setup.ps1'
     if ($setupPs1) {
         $su = Invoke-R13Native 'powershell.exe' ("-NoProfile -ExecutionPolicy Bypass -File `"{0}`" -Install xdp_ebpf" -f $setupPs1)
-        Write-R13Log 'ACT' ("xdp-setup -Install xdp_ebpf exit={0} output: {1}" -f $su.ExitCode, (($su.Output -replace "`r|`n", ' ').Trim().Substring(0, [Math]::Min(300, ($su.Output -replace "`r|`n", ' ').Trim().Length))))
+        Write-R13Log 'ACT' ("xdp-setup -Install xdpebpf exit={0} output: {1}" -f $su.ExitCode, (($su.Output -replace "`r|`n", ' ').Trim().Substring(0, [Math]::Min(300, ($su.Output -replace "`r|`n", ' ').Trim().Length))))
     } else { Write-R13Log 'SKIP' 'xdp-setup.ps1 not found under Program Files\xdp (MSI path already registers components).' }
 
     # Rung 5 (signing ladder) is checked before load: drivers must be loadable.

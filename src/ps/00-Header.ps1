@@ -4,7 +4,7 @@
 #          Realtek RTL8822CE PCI\VEN_10EC&DEV_C822&SUBSYS_85F7103C
 # Runtime: Windows PowerShell 5.1 ONLY (no PS7 syntax anywhere in this file)
 # Design : Audit (read-only) -> backup bundle -> apply profile -> read-back verify
-#          The companion NetForge C# daemon in C:\NetForge is left untouched.
+#          Includes embedded NetForge C# access daemon (10-DaemonEmbed) + custom XDP/eBPF ladder (09).
 # ============================================================================
 [CmdletBinding()]
 param(
@@ -23,7 +23,7 @@ param(
     [switch]$SkipEbpfXdp
 )
 
-$script:ReleaseVersion = '1.5.0'
+$script:ReleaseVersion = '1.5.1'
 $script:BenchmarkFailed = $false
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'

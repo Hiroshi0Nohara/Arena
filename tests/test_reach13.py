@@ -297,3 +297,31 @@ class DaemonParityTests(unittest.TestCase):
                     "RxReorder_PendTime", "UseCoalesce", "*WdiRscIPv4", "*WdiRscIPv6",
                     "PciASPM", "L1Support", "L1OffSupport", "ClkReqSupport"]:
             self.assertIn("'%s'" % key, header)
+
+
+class BugfixRegressionTests(unittest.TestCase):
+    """Regression tokens for the 2026-12-31 semantic bug hunt (T22)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (ROOT / "NetForge-Reach13.ps1").read_text(encoding="utf-8", errors="replace")
+
+    def test_battery_status_ac_detection_covers_full_and_charging(self):
+        self.assertIn("[int]$b.BatteryStatus -in @(2, 3, 6, 7, 8, 9, 11)", self.text)
+
+    def test_mtu_probe_rejects_error_replies(self):
+        self.assertIn("unreachable|expired|timed out", self.text)
+        self.assertIn("'bytes=\\d+'", self.text)
+
+    def test_xdp_setup_argument_spelling_is_xdpebpf(self):
+        self.assertIn("-Install xdpebpf", self.text)
+
+    def test_native_runner_survives_launch_failure(self):
+        self.assertIn("LAUNCH-FAILED", self.text)
+
+    def test_nic_fallback_cannot_pick_virtual_adapter(self):
+        self.assertIn("RTL8822CE|Wireless|Wi-Fi", self.text)
+
+    def test_watcher_band_helper_skips_restart_when_already_set(self):
+        self.assertIn("function Set-R13WatcherBand", self.text)
+        self.assertIn("no set, no adapter restart", self.text)

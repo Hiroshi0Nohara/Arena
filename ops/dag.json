@@ -263,6 +263,18 @@
       "evidence": "docs/PARITY_2022.md 24-row matrix (19 parity + 5 new-capability rows); 16/16 rtw keys + SystemResponsiveness=10; embedded daemon decode==source==2022 segment sha c125032f test; 38 tests OK; dist v1.5.0 zip 123206B sha256:6d55ecb4 manifest 9 files verified; cold gatekeeper GATE_PASS (sandbox scope, SD-021 on-device criteria unchanged)",
       "updated_utc": "2026-12-31T21:49:43Z",
       "evidence_sha256": "fd9d51fd16f8"
+    },
+    {
+      "id": "T22_STATIC_BUG_HUNT_FIX",
+      "title": "Semantic bug hunt across all PS modules: fix concrete runtime bugs (xdp-setup arg spelling etc), regression tests, rebuild+parse+gatekeeper",
+      "status": "verified",
+      "blockedBy": [
+        "T21_PARITY_MATRIX_PACKAGE"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "8 fixes F1-F10 in 01/02/05/07/09 + header comment; 44 tests OK (6 regression tests); PARSE_OK 13 files; v1.5.1 zip sha256:cfb90773 manifest verified; cold gatekeeper GATE_PASS. Runtime on target still pending (SD-021).",
+      "updated_utc": "2026-12-31T21:52:03Z",
+      "evidence_sha256": "528cc2bb029e"
     }
   ]
 }
