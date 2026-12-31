@@ -1,0 +1,93 @@
+# NetForge Reach13 — true-nature upgrade of your 2022 PS1
+
+For: Windows 11 Pro 26H2 (26300.10251) · HP EliteBook 845 G8 · Ryzen 7 PRO 5850U ·
+Realtek RTL8822CE · BSNL home 2.4 GHz (ground floor, ch 6) + office 5 GHz ·
+60–80% on AC (solar), battery lectures = YouTube 1080p for 6 h without buffering.
+
+Your existing NetForge tray daemon (`C:\NetForge\NetForge.exe`) is **kept as-is**.
+Reach13 adds the layer it never had: dual AC/battery power personalities, a
+SSID/band watcher, encrypted DNS done properly, anti-stall radio registry values
+with backup + read-back verification, and an XDP/eBPF probe (see
+`docs/XDP_EBPF_VERDICT.md` for why XDP is probed, not installed, on this client OS).
+
+## Run it (in this order, on your PC)
+
+Copy `NetForge-Reach13.ps1` anywhere (e.g. Desktop). Open **Start → Terminal (Admin)**.
+
+```powershell
+# 1. READ-ONLY audit first. Changes nothing. Writes C:\NetForgeReach13\audit-<stamp>.json
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Audit
+
+# 2. XDP/eBPF applicability report (read-only)
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode XdpProbe
+
+# 3. Apply the profile for where you are (creates a full backup bundle FIRST)
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode ApplyHome    # BSNL 2.4GHz home
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode ApplyOffice  # 5GHz office (PreferBand flips)
+
+# 4. Battery lecture mode (run before unplugging for a long lecture; cheap to toggle)
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode LectureOn
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode LectureOff
+
+# 5. Optional automation: watcher switches AC/battery + home/office personalities for you
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode InstallWatcherTask
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Watch        # or run manually
+
+# 6. Undo everything recorded in the newest backup
+powershell -ExecutionPolicy Bypass -File .\NetForge-Reach13.ps1 -Mode Restore
+```
+
+Logs: `C:\NetForgeReach13\reach13.log` · Backups: `C:\NetForgeReach13\Backup\<stamp>\`
+(`manifest.json` + `.reg` exports + powercfg/tcp/dns dumps).
+
+## What changes vs the 2022 script (the short list)
+
+| 2022 behaviour | Reach13 |
+|---|---|
+| AC-only powercfg (`/setacvalueindex`) | AC **and** DC personalities; Lecture DC wireless = Low Power Saving (1), ASPM moderate (1) |
+| `[OK]` logs without checking | Every value read back; `[VERIFY-FAIL]` counted and reported |
+| Advanced props set with `-NoRestart`, never restarted | One adapter restart, then verification |
+| Manual Cloudflare DNS, plain UDP/53 (DoH table empty) | DoH templates registered (`doh=auto`, UDP fallback kept) |
+| Global 2.4G-first band preference | Watcher flips PreferBand: home 2.4G / office 5G |
+| Registry "stall killers" already 0 in your snapshot (placebo) | Same values, but now backup-first + verified + audit tells you if WinUpdate resets them |
+| MTU blind-set | DF-ping binary probe (measured 1486 on your line), clamped, persisted |
+| XDP/eBPF ignored | Probed honestly (Server-only upstream); QUIC+BBR2+anti-stall is the client-side fast path |
+| Driver version never mentioned | Audit flags 2024.10.230.1 < known HP latest 2024.10.231.0; never auto-installs |
+
+## 6-hour battery lecture checklist (the physics)
+
+53 Wh design · at 85% health ≈ 45 Wh → **7.51 W average for 6 h**.
+LectureOn drops brightness to 35% and kills display/sleep timeouts; keep
+Edge/Chrome hardware decode on (check `edge://gpu` → Video Decode:
+Hardware accelerated) and YouTube quality at 1080p. The radio anti-stall
+settings cost a little power but prevent the stalls that cause buffering —
+display and decode path are the bigger levers (§REACH13_EVIDENCE #17 notes a
+study where HW decode *lost* on 30-second Shorts; for a steady 1080p lecture
+the VP9 hardware path is the right default on your Ryzen iGPU).
+
+## Repo layout
+
+- `NetForge-Reach13.ps1` — built single-file deliverable (do not edit; rebuild below)
+- `src/ps/00..05-*.ps1` — source modules (PowerShell 5.1 only)
+- `tools/build_ps1.py` — concatenates modules, embeds SHA-256 header (`--check` verifies)
+- `tools/audit_snapshot.py` — offline mirror of the audit rules + snapshot scorer
+- `tools/dashboard.py` — stdlib HTTP report server for the audit (`/`, `/api/report.json`, `/health`)
+- `fixtures/sample_snapshot.json` — your 2026-12-31 snapshot as data
+- `docs/ARCHITECTURE.md`, `docs/REACH13_EVIDENCE.md` (REACH/PROOF scoring),
+  `docs/XDP_EBPF_VERDICT.md`
+- `tests/` — unittest suite (audit rules, PS static contract, build, live HTTP smoke)
+
+## Develop / verify (Linux sandbox or any dev box)
+
+```bash
+python3 tools/build_ps1.py            # rebuild the deliverable
+python3 tools/build_ps1.py --check    # verify committed file matches modules
+python3 -m unittest discover -s tests -v
+python3 tests/smoke_dashboard.py      # live HTTP probe via ops/browser_probe.py
+python3 tools/audit_snapshot.py fixtures/sample_snapshot.json
+```
+
+Requires Python 3 stdlib only. No npm/pip dependencies by design.
+Known sandbox gap (recorded, PROOF A): the PowerShell binary could not be
+downloaded here (release-assets host blocked), so the .ps1 is validated by
+static contract tests; that is why step 1 above is a read-only Audit.

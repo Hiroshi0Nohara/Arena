@@ -1,0 +1,864 @@
+# NetForge-Reach13.ps1 - BUILT FILE, do not edit directly.
+# Source modules: src/ps/00-Header.ps1 .. 05-Main.ps1 via tools/build_ps1.py
+# 00-Header.ps1 sha256:55130f64192d17da | 01-Util.ps1 sha256:3f04b73649b9a8f3 | 02-Audit.ps1 sha256:8186a2c643340c79 | 03-Profiles.ps1 sha256:440bd32ec1f769f5 | 04-XdpProbe.ps1 sha256:7fdfa849bb5216db | 05-Main.ps1 sha256:81f62744cdd93b1d
+# ============================================================================
+# NetForge-Reach13 - true-nature upgrade of the 2022 NetForge PS1 installer
+# Target : Windows 11 Pro 26H2 (26300.10251) | HP EliteBook 845 G8 (5850U)
+#          Realtek RTL8822CE PCI\VEN_10EC&DEV_C822&SUBSYS_85F7103C
+# Runtime: Windows PowerShell 5.1 ONLY (no PS7 syntax anywhere in this file)
+# Design : Audit (read-only) -> backup bundle -> apply profile -> read-back verify
+#          The companion NetForge C# daemon in C:\NetForge is left untouched.
+# ============================================================================
+[CmdletBinding()]
+param(
+    [ValidateSet('Audit','ApplyHome','ApplyOffice','LectureOn','LectureOff','Restore','Watch','XdpProbe','InstallWatcherTask','UninstallWatcherTask')]
+    [string]$Mode = 'Audit',
+    [string]$NicName = 'Wi-Fi',
+    [string]$BackupPath = '',
+    [switch]$RestoreImportedRegistry,
+    [int]$WatchIntervalSeconds = 60,
+    [string]$HomeSsidHint = '',
+    [string]$OfficeSsidHint = ''
+)
+
+$script:BaseDir        = 'C:\NetForgeReach13'
+$script:BackupRoot     = 'C:\NetForgeReach13\Backup'
+$script:LogFile        = 'C:\NetForgeReach13\reach13.log'
+$script:KnownLatestDriver = '2024.10.231.0'
+$script:AltDriverBranch   = '2024.0.8.x'
+$script:TaskName       = 'NetForgeReach13Watch'
+
+# powercfg GUIDs (Wireless Adapter Settings / Power Saving Mode) - verified contract
+$script:WirelessSubgroup = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
+$script:WirelessSetting  = '12bbebe6-58d6-4636-95bb-3217ef867c1a'
+$script:PcieSubgroup     = '501a4d13-42af-4429-9fd1-a8218c268e20'
+$script:AspmSetting      = 'ee12f906-d277-404b-b6da-e5fa1a576df5'
+$script:SleepSubgroup    = '238c9fa8-0aad-41ed-83f4-97be242c8f20'
+$script:StandbyNetSetting = 'f15576e8-98b7-4186-b944-eafa664402d9'
+
+$script:DohTemplates = @{
+    '1.1.1.1' = 'https://cloudflare-dns.com/dns-query'
+    '1.0.0.1' = 'https://cloudflare-dns.com/dns-query'
+    '8.8.8.8' = 'https://dns.google/dns-query'
+}
+
+# Anti-stall NIC registry values. Rationale: rtw88 kernel evidence shows PCIe
+# ASPM deep states + firmware LPS cause "firmware failed to leave lps state"
+# stalls on battery for this exact chip family. Battery saving is taken from
+# display/brightness/powercfg instead (see Lecture profile), not from radio stalls.
+$script:AntiStallReg = @{
+    'bFwCtrlLPS'     = 0
+    'bLeisurePs'     = 0
+    'bLowPowerEnable' = 0
+    'Scan_IPSEnable' = 0
+    'PciASPM'        = 0
+    'L1Support'      = 0
+    'L1OffSupport'   = 0
+    'ClkReqSupport'  = 0
+}
+# ----------------------------------------------------------------------------
+# 01-Util.ps1 - logging, native runner, backup, NIC helpers, powercfg helpers
+# ----------------------------------------------------------------------------
+
+function Write-R13Log {
+    param([string]$Level, [string]$Message)
+    $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
+    $color = 'Gray'
+    if ($Level -eq 'OK')   { $color = 'Green' }
+    if ($Level -eq 'WARN') { $color = 'Yellow' }
+    if ($Level -eq 'ERR')  { $color = 'Red' }
+    if ($Level -eq 'ACT')  { $color = 'Cyan' }
+    Write-Host $line -ForegroundColor $color
+    try {
+        if (-not (Test-Path $script:BaseDir)) { New-Item -ItemType Directory -Path $script:BaseDir -Force | Out-Null }
+        Add-Content -Path $script:LogFile -Value $line -Encoding ASCII -ErrorAction SilentlyContinue
+    } catch { }
+}
+
+function Test-R13Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $pr = New-Object Security.Principal.WindowsPrincipal($id)
+    return $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Assert-R13Admin {
+    param([string]$ForMode)
+    if (-not (Test-R13Admin)) {
+        Write-R13Log 'ERR' ("Mode $ForMode needs an elevated PowerShell. Right-click Start -> Terminal (Admin), then re-run.")
+        throw "Elevation required for $ForMode"
+    }
+}
+
+function Invoke-R13Native {
+    param([string]$File, [string]$Arguments)
+    $tmpOut = Join-Path $env:TEMP ('r13_out_' + [guid]::NewGuid().ToString('N') + '.txt')
+    $tmpErr = Join-Path $env:TEMP ('r13_err_' + [guid]::NewGuid().ToString('N') + '.txt')
+    $proc = Start-Process -FilePath $File -ArgumentList $Arguments -NoNewWindow -Wait -PassThru `
+              -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
+    $out = ''
+    $err = ''
+    if (Test-Path $tmpOut) { $out = Get-Content $tmpOut -Raw -ErrorAction SilentlyContinue; Remove-Item $tmpOut -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $tmpErr) { $err = Get-Content $tmpErr -Raw -ErrorAction SilentlyContinue; Remove-Item $tmpErr -Force -ErrorAction SilentlyContinue }
+    if ($null -eq $out) { $out = '' }
+    if ($null -eq $err) { $err = '' }
+    return @{ ExitCode = $proc.ExitCode; Output = ($out + $err) }
+}
+
+function Get-R13Nic {
+    $nic = Get-NetAdapter -Name $script:NicName -ErrorAction SilentlyContinue
+    if ($null -eq $nic) { $nic = Get-NetAdapter -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    return $nic
+}
+
+function Get-R13NicKeyPath {
+    param($Nic)
+    if ($null -eq $Nic) { return $null }
+    $classRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+    $keys = Get-ChildItem $classRoot -ErrorAction SilentlyContinue
+    foreach ($k in $keys) {
+        $inst = (Get-ItemProperty $k.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId
+        if ($inst -and ($inst -eq [string]$Nic.InterfaceGuid)) { return $k.PSPath }
+    }
+    return $null
+}
+
+function Get-R13PowerIndex {
+    param([string]$AcDc, [string]$Subgroup, [string]$Setting)
+    $r = Invoke-R13Native 'powercfg.exe' ("/query SCHEME_CURRENT $Subgroup $Setting")
+    $label = 'Current AC Power Setting Index'
+    if ($AcDc -eq 'dc') { $label = 'Current DC Power Setting Index' }
+    $m = [regex]::Match($r.Output, [regex]::Escape($label) + ':\s*0x([0-9a-fA-F]+)')
+    if ($m.Success) { return [Convert]::ToInt32($m.Groups[1].Value, 16) }
+    return -1
+}
+
+function Set-R13PowerIndex {
+    param([string]$AcDc, [string]$Subgroup, [string]$Setting, [int]$Value, [string]$Label)
+    $verb = '/setacvalueindex'
+    if ($AcDc -eq 'dc') { $verb = '/setdcvalueindex' }
+    $r = Invoke-R13Native 'powercfg.exe' ("$verb SCHEME_CURRENT $Subgroup $Setting $Value")
+    $r2 = Invoke-R13Native 'powercfg.exe' '/setactive SCHEME_CURRENT'
+    $now = Get-R13PowerIndex $AcDc $Subgroup $Setting
+    if ($now -eq $Value) {
+        Write-R13Log 'OK' ("powercfg $Label $AcDc = $Value (read-back verified)")
+        return $true
+    }
+    Write-R13Log 'WARN' ("powercfg $Label $AcDc read-back is $now, expected $Value (exit $($r.ExitCode)/$($r2.ExitCode))")
+    return $false
+}
+
+function Set-R13NicRegValue {
+    param([string]$PsPath, [string]$Name, [int]$Value)
+    $rp = $PsPath -replace '^Microsoft\.PowerShell\.Core\\Registry::HKEY_LOCAL_MACHINE\\', ''
+    $rp = $rp -replace '^HKLM:\\', ''
+    $rk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($rp, $true)
+    if ($null -eq $rk) { Write-R13Log 'WARN' "Cannot open NIC registry key for $Name"; return $false }
+    try {
+        $kind = $null
+        try { $kind = $rk.GetValueKind($Name) } catch { $kind = [Microsoft.Win32.RegistryValueKind]::DWord }
+        if ($kind -eq [Microsoft.Win32.RegistryValueKind]::DWord) {
+            $rk.SetValue($Name, $Value, $kind)
+        } else {
+            $rk.SetValue($Name, [string]$Value, $kind)
+        }
+        Write-R13Log 'OK' ("NIC reg $Name = $Value")
+        return $true
+    } catch {
+        Write-R13Log 'WARN' ("NIC reg $Name failed: " + $_.Exception.Message)
+        return $false
+    } finally { $rk.Close() }
+}
+
+function Set-R13AdvancedGuarded {
+    param([string]$DisplayName, [string]$RequestedToken)
+    $prop = Get-NetAdapterAdvancedProperty -Name $script:NicName -DisplayName $DisplayName -ErrorAction SilentlyContinue
+    if ($null -eq $prop) {
+        Write-R13Log 'SKIP' ("Advanced '$DisplayName' not exposed by this INF; skipped.")
+        return $false
+    }
+    $valid = @($prop.ValidDisplayValues)
+    $match = $null
+    foreach ($v in $valid) {
+        if ($v -eq $RequestedToken) { $match = $v; break }
+    }
+    if ($null -eq $match) {
+        $cands = @($valid | Where-Object { $_ -like ('*' + $RequestedToken + '*') })
+        if ($cands.Count -eq 1) { $match = $cands[0] }
+    }
+    if ($null -eq $match) {
+        Write-R13Log 'WARN' ("Advanced '$DisplayName' token '$RequestedToken' not uniquely in valid values [$($valid -join ' | ')]; skipped (no blind force).")
+        return $false
+    }
+    try {
+        Set-NetAdapterAdvancedProperty -Name $script:NicName -DisplayName $DisplayName -DisplayValue $match -NoRestart -ErrorAction Stop | Out-Null
+        Write-R13Log 'OK' ("Advanced '$DisplayName' = '$match'")
+        return $true
+    } catch {
+        Write-R13Log 'WARN' ("Advanced '$DisplayName' set failed: " + $_.Exception.Message)
+        return $false
+    }
+}
+
+function Export-R13Backup {
+    param([string]$Reason)
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $dir = Join-Path $script:BackupRoot $stamp
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    Write-R13Log 'ACT' "Backup bundle -> $dir (reason: $Reason)"
+
+    $nic = Get-R13Nic
+    $nicKeyPs = $null
+    if ($null -ne $nic) { $nicKeyPs = Get-R13NicKeyPath $nic }
+    if ($nicKeyPs) {
+        $regPath = $nicKeyPs -replace '^Microsoft\.PowerShell\.Core\\Registry::', ''
+        Invoke-R13Native 'reg.exe' ("export `"$regPath`" `"$dir\nic_class.reg`" /y") | Out-Null
+    }
+    Invoke-R13Native 'reg.exe' ("export `"HKLM\SYSTEM\CurrentControlSet\Services\AFD\Parameters`" `"$dir\afd.reg`" /y") | Out-Null
+    Invoke-R13Native 'reg.exe' ("export `"HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters`" `"$dir\tcpip.reg`" /y") | Out-Null
+    Invoke-R13Native 'reg.exe' ("export `"HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters`" `"$dir\dnscache.reg`" /y") | Out-Null
+    Invoke-R13Native 'reg.exe' ("export `"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile`" `"$dir\mmcs.reg`" /y") | Out-Null
+
+    $pq = Invoke-R13Native 'powercfg.exe' '/query SCHEME_CURRENT'
+    Set-Content -Path (Join-Path $dir 'powercfg_query.txt') -Value $pq.Output -Encoding ASCII
+    $tg = Invoke-R13Native 'netsh.exe' 'int tcp show global'
+    Set-Content -Path (Join-Path $dir 'tcp_global.txt') -Value $tg.Output -Encoding ASCII
+    $dh = Invoke-R13Native 'netsh.exe' 'dnsclient show global'
+    Set-Content -Path (Join-Path $dir 'dns_global.txt') -Value $dh.Output -Encoding ASCII
+
+    $mtuBefore = -1
+    $ipf = Get-NetIPInterface -InterfaceAlias $script:NicName -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    if ($null -ne $ipf) { $mtuBefore = [int]$ipf.NlMtu }
+    $dnsBefore = @()
+    $dnsCfg = Get-DnsClientServerAddress -InterfaceAlias $script:NicName -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    if ($null -ne $dnsCfg) { $dnsBefore = @($dnsCfg.ServerAddresses) }
+    $preferBefore = ''
+    $pp = Get-NetAdapterAdvancedProperty -Name $script:NicName -DisplayName 'Preferred Band' -ErrorAction SilentlyContinue
+    if ($null -ne $pp) { $preferBefore = [string]$pp.DisplayValue }
+
+    $manifest = [ordered]@{
+        stamp = $stamp; reason = $Reason
+        host = $env:COMPUTERNAME; user = $env:USERNAME
+        nic_name = $script:NicName
+        nic_pnp = $(if ($null -ne $nic) { [string]$nic.PnPDeviceID } else { '' })
+        nic_class_key_pspath = $(if ($null -ne $nicKeyPs) { [string]$nicKeyPs } else { '' })
+        wifi_mtu_before = $mtuBefore
+        dns_before = $dnsBefore
+        prefer_band_before = $preferBefore
+        power = [ordered]@{
+            ac_wireless = Get-R13PowerIndex 'ac' $script:WirelessSubgroup $script:WirelessSetting
+            dc_wireless = Get-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting
+            ac_aspm     = Get-R13PowerIndex 'ac' $script:PcieSubgroup $script:AspmSetting
+            dc_aspm     = Get-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting
+        }
+        known_latest_driver = $script:KnownLatestDriver
+    }
+    $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $dir 'manifest.json') -Encoding ASCII
+    Write-R13Log 'OK' "Backup manifest written (mtu_before=$mtuBefore, dns_before=$($dnsBefore -join ','), prefer_before='$preferBefore')"
+    return $dir
+}
+
+function Get-R13LatestBackup {
+    if (-not (Test-Path $script:BackupRoot)) { return $null }
+    $dirs = Get-ChildItem $script:BackupRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+    if ($dirs.Count -ge 1) { return $dirs[0].FullName }
+    return $null
+}
+# ----------------------------------------------------------------------------
+# 02-Audit.ps1 - READ-ONLY audit. Safe without elevation. Never mutates state.
+# Mirrors tools/audit_snapshot.py rule codes (DRIVER-UPDATE, DOH-MISSING, ...).
+# ----------------------------------------------------------------------------
+
+function Get-R13WlanInterfaces {
+    $r = Invoke-R13Native 'netsh.exe' 'wlan show interfaces'
+    $h = @{}
+    foreach ($line in ($r.Output -split "`r?`n")) {
+        if ($line -match '^\s*([^:]+?)\s*:\s*(.+?)\s*$') {
+            $h[$matches[1].Trim()] = $matches[2].Trim()
+        }
+    }
+    return $h
+}
+
+function Get-R13WlanDriver {
+    $r = Invoke-R13Native 'netsh.exe' 'wlan show drivers'
+    $ver = ''
+    $date = ''
+    foreach ($line in ($r.Output -split "`r?`n")) {
+        if ($line -match 'Driver\s+Version\s*:\s*(.+?)\s*$') { $ver = $matches[1].Trim() }
+        if ($line -match 'Driver\s+Date\s*:\s*(.+?)\s*$')   { $date = $matches[1].Trim() }
+    }
+    return @{ Version = $ver; Date = $date; Raw = $r.Output }
+}
+
+function Test-R13PathMtu {
+    param([string]$Target = '8.8.8.8')
+    $lo = 0; $hi = 1472
+    $best = -1
+    # DF ping binary search; each probe is one ICMP packet, ~11 probes worst case.
+    while ($lo -le $hi) {
+        $mid = [int](($lo + $hi) / 2)
+        $r = Invoke-R13Native 'ping.exe' ("-4 -n 1 -w 900 -f -l $mid $Target")
+        if ($r.Output -match 'Reply from') { $best = $mid; $lo = $mid + 1 } else { $hi = $mid - 1 }
+    }
+    if ($best -lt 0) { return -1 }
+    return $best + 28
+}
+
+function Measure-R13DnsMedian {
+    param([string]$Server, [string]$Name = 'www.youtube.com', [int]$Tries = 5)
+    $times = @()
+    for ($i = 0; $i -lt $Tries; $i++) {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        try {
+            Resolve-DnsName -Name $Name -Server $Server -Type A -DnsOnly -ErrorAction Stop | Out-Null
+            $sw.Stop(); $times += $sw.Elapsed.TotalMilliseconds
+        } catch {
+            $sw.Stop()
+            Write-R13Log 'WARN' ("DNS probe via $Server failed: " + $_.Exception.Message)
+        }
+    }
+    if ($times.Count -eq 0) { return -1 }
+    $sorted = @($times | Sort-Object)
+    return [math]::Round($sorted[[int][math]::Floor($sorted.Count / 2)], 1)
+}
+
+function Measure-R13PingStats {
+    param([string]$Target, [int]$Count = 8)
+    $times = @()
+    try {
+        $replies = Test-Connection -ComputerName $Target -Count $Count -ErrorAction Stop
+        foreach ($rep in $replies) {
+            if ($null -ne $rep.ResponseTime) { $times += [double]$rep.ResponseTime }
+        }
+    } catch {
+        Write-R13Log 'WARN' ("Ping stats to $Target failed: " + $_.Exception.Message)
+    }
+    if ($times.Count -eq 0) { return @{ Avg = -1; Min = -1; Max = -1; Jitter = -1; LossPct = 100 } }
+    $jit = 0.0
+    for ($i = 1; $i -lt $times.Count; $i++) { $jit += [math]::Abs($times[$i] - $times[$i - 1]) }
+    if ($times.Count -gt 1) { $jit = $jit / ($times.Count - 1) }
+    return @{ Avg = [math]::Round(($times | Measure-Object -Average).Average, 1)
+              Min = ($times | Measure-Object -Minimum).Minimum
+              Max = ($times | Measure-Object -Maximum).Maximum
+              Jitter = [math]::Round($jit, 1)
+              LossPct = [math]::Round(100.0 * (1 - ($times.Count / [double]$Count)), 0) }
+}
+
+function Invoke-R13Audit {
+    $report = [ordered]@{}
+    $findings = New-Object System.Collections.ArrayList
+
+    function Add-Finding([string]$Code, [string]$Severity, [string]$Text) {
+        [void]$findings.Add([ordered]@{ code = $Code; severity = $Severity; finding = $Text })
+        Write-R13Log 'ACT' ("[{0}/{1}] {2}" -f $Code, $Severity, $Text)
+    }
+
+    Write-R13Log 'ACT' '=== NetForge-Reach13 AUDIT (read-only) ==='
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $dv = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue)
+        $report.os = [ordered]@{ caption = [string]$os.Caption; build = [string]$os.BuildNumber
+                                 display_version = $(if ($dv) { [string]$dv.DisplayVersion } else { '' }) }
+    } catch { Write-R13Log 'WARN' ("OS probe failed: " + $_.Exception.Message) }
+
+    $nic = Get-R13Nic
+    if ($null -ne $nic) {
+        $report.adapter = [ordered]@{ name = [string]$nic.Name; description = [string]$nic.InterfaceDescription
+                                      pnp = [string]$nic.PnPDeviceID; status = [string]$nic.Status
+                                      link_speed = [string]$nic.LinkSpeed }
+    }
+
+    $drv = Get-R13WlanDriver
+    $report.driver = [ordered]@{ version = $drv.Version; date = $drv.Date; known_latest = $script:KnownLatestDriver
+                                 alt_branch_observed = $script:AltDriverBranch }
+    if ($drv.Version -and ([version]$drv.Version -lt [version]$script:KnownLatestDriver)) {
+        Add-Finding 'DRIVER-UPDATE' 'medium' ("Installed RTL8822CE driver $($drv.Version) predates known latest $($script:KnownLatestDriver). Update manually from HP after backup; script never auto-installs drivers.")
+    } else {
+        Add-Finding 'DRIVER-UPDATE' 'info' "Driver $($drv.Version) is at/above known latest $($script:KnownLatestDriver), or version could not be parsed."
+    }
+
+    $adv = @{}
+    $props = Get-NetAdapterAdvancedProperty -Name $script:NicName -ErrorAction SilentlyContinue
+    foreach ($p in $props) { $adv[[string]$p.DisplayName] = [string]$p.DisplayValue }
+    $report.advanced = $adv
+    if ($adv.ContainsKey('Preferred Band') -and $adv['Preferred Band'] -like '2.*') {
+        Add-Finding 'PREFERBAND-HOME-ONLY' 'medium' "Preferred Band is '$($adv['Preferred Band'])' globally: right for the home 2.4GHz seat, sticky-wrong in the 5GHz office. Watcher switches it by band."
+    }
+    if ($adv.ContainsKey('Wireless Mode') -and $adv['Wireless Mode'] -like '*802.11a/b/g*') {
+        Add-Finding 'WIRELESSMODE-LABEL' 'info' "Wireless Mode label '$($adv['Wireless Mode'])' is an INF label, not a capability cap (link negotiates 802.11n/VHT). Reach13 never forces WirelessMode; it checks HT mode + live radio type."
+    }
+
+    $link = Get-R13WlanInterfaces
+    $report.link = $link
+    $rate = 0
+    if ($link.ContainsKey('Transmit rate (Mbps)')) { $rate = 0 + ($link['Transmit rate (Mbps)'] -replace '[^0-9.]','') }
+    if ($rate -gt 0) {
+        $margin = [math]::Round($rate / 12.0, 1)
+        Add-Finding 'LINK-MARGIN' 'info' ("Live TX rate ~$rate Mbps is ~${margin}x a 1080p stream need. Buffering on this machine is stall/jitter (LPS/ASPM/scan/DC-wireless), not raw PHY rate.")
+    }
+
+    $nicKey = $null
+    if ($null -ne $nic) { $nicKey = Get-R13NicKeyPath $nic }
+    $regSnap = @{}
+    if ($nicKey) {
+        foreach ($n in @('bFwCtrlLPS','bLeisurePs','bLowPowerEnable','Scan_IPSEnable','PciASPM','L1Support','L1OffSupport','ClkReqSupport','RxReorder_PendTime','WirelessMode','HTMode')) {
+            $v = (Get-ItemProperty $nicKey -Name $n -ErrorAction SilentlyContinue).$n
+            if ($null -ne $v) { $regSnap[$n] = [string]$v }
+        }
+    }
+    $report.nic_reg_subset = $regSnap
+    $stallOn = @($regSnap.Keys | Where-Object { $regSnap[$_] -ne '0' -and $_ -in @('bFwCtrlLPS','bLeisurePs','bLowPowerEnable','Scan_IPSEnable','PciASPM','L1Support','L1OffSupport','ClkReqSupport') })
+    if ($stallOn.Count -gt 0) {
+        Add-Finding 'ANTI-STALL-REGS' 'high' ("Anti-stall registry values are NOT all zero: $($stallOn -join ', ') = $(($stallOn | ForEach-Object { $regSnap[$_] }) -join ','). ApplyHome/ApplyOffice set them to 0 with backup.")
+    } else {
+        Add-Finding 'ANTI-STALL-REGS' 'info' 'Anti-stall registry values are already 0 in the live class key (re-apply is idempotent insurance against Windows Update resets).'
+    }
+
+    $mtuProbed = Test-R13PathMtu '8.8.8.8'
+    $mtuLive = -1
+    $ipf = Get-NetIPInterface -InterfaceAlias $script:NicName -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    if ($null -ne $ipf) { $mtuLive = [int]$ipf.NlMtu }
+    $report.mtu = [ordered]@{ live = $mtuLive; probed_path_to_8_8_8_8 = $mtuProbed }
+    if ($mtuProbed -gt 0) {
+        Add-Finding 'MTU-PROBE' 'info' ("Empirical DF-ping path MTU to 8.8.8.8 is $mtuProbed (live subinterface MTU $mtuLive). Measurement beats BSNL forum folklore (1492 vs 1460).")
+    }
+
+    $gw = ''
+    $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1
+    if ($null -ne $route) { $gw = [string]$route.NextHop }
+    $dnsLive = @()
+    $dnsCfg = Get-DnsClientServerAddress -InterfaceAlias $script:NicName -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    if ($null -ne $dnsCfg) { $dnsLive = @($dnsCfg.ServerAddresses) }
+    $dohGlobal = (Invoke-R13Native 'netsh.exe' 'dnsclient show global').Output
+    $dohEnc = (Invoke-R13Native 'netsh.exe' 'dnsclient show encryption').Output
+    $report.dns = [ordered]@{ servers = $dnsLive; gateway = $gw; doh_global = $dohGlobal.Trim(); doh_encryption = $dohEnc.Trim() }
+    if ($dnsLive.Count -gt 0 -and ($dohEnc -notmatch 'cloudflare-dns\.com')) {
+        Add-Finding 'DOH-MISSING' 'high' "DNS servers are set ($($dnsLive -join ',')) but no Cloudflare DoH template is registered: queries leave as plain UDP/53 (ISP-spoofable/blockable). ApplyHome registers DoH with UDP fallback."
+    }
+    $dnsTimes = @{}
+    foreach ($srv in @('1.1.1.1','8.8.8.8','9.9.9.9')) { $dnsTimes[$srv] = Measure-R13DnsMedian $srv }
+    if ($gw) { $dnsTimes[$gw] = Measure-R13DnsMedian $gw }
+    $report.dns_median_ms = $dnsTimes
+    if ($dnsTimes['9.9.9.9'] -gt 200) {
+        Add-Finding 'QUAD9-PATH' 'medium' ("9.9.9.9 median lookup is $($dnsTimes['9.9.9.9']) ms on this line (anycast path broken/slow). Reach13 excludes Quad9 here; leaders were 1.1.1.1/8.8.8.8.")
+    }
+
+    $tcpText = (Invoke-R13Native 'netsh.exe' 'int tcp show global').Output + "`n" + (Invoke-R13Native 'netsh.exe' 'int tcp show supplemental').Output
+    $report.tcp_bbr2_present = ($tcpText -match 'bbr2')
+    if ($tcpText -match 'bbr2') {
+        Add-Finding 'TCP-OK' 'info' 'BBR2 supplemental template detected. Reach13 re-applies the same global TCP set idempotently and read-back verifies; no exotic stack changes.'
+    } else {
+        Add-Finding 'TCP-OK' 'medium' 'BBR2 not detected in TCP supplemental templates. ApplyHome sets template=internet congestionprovider=bbr2 (best-effort, logged).'
+    }
+
+    $pw = [ordered]@{
+        ac_wireless = Get-R13PowerIndex 'ac' $script:WirelessSubgroup $script:WirelessSetting
+        dc_wireless = Get-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting
+        ac_aspm     = Get-R13PowerIndex 'ac' $script:PcieSubgroup $script:AspmSetting
+        dc_aspm     = Get-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting
+    }
+    $report.power_indexes = $pw
+    if ($pw.dc_wireless -eq 2) {
+        Add-Finding 'DC-WIRELESS-MEDIUM' 'high' 'DC (battery) wireless adapter power saving is Medium (2) - the exact stall/buffering source during battery lectures. The 2022 script only tuned AC. Lecture profile sets DC=1 (Low Power Saving).'
+    }
+    if ($pw.dc_aspm -eq 2) {
+        Add-Finding 'DC-ASPM-DEEP' 'medium' 'DC PCIe ASPM is Maximum savings (2 = L2/L3 deep). rtw88 evidence links deep ASPM+LPS to firmware leave-LPS stalls on this chip. Lecture profile sets DC ASPM=1 (moderate).'
+    }
+
+    try {
+        $mp = Get-MpPreference -ErrorAction Stop
+        $np = $mp | Get-Member -Name '*NetworkProtection*' -ErrorAction SilentlyContinue
+        $report.defender_network_protection_member = $(if ($null -ne $np) { [string]$np[0].Name + '=' + [string]$mp.$($np[0].Name) } else { 'not exposed by Get-MpPreference on this build' })
+    } catch { $report.defender_network_protection_member = 'unavailable: ' + $_.Exception.Message }
+    Add-Finding 'DEFENDER-NETPROT' 'low' "Defender network-protection state: $($report.defender_network_protection_member). Reported only - Reach13 never toggles security features silently (user priority: access/speed first)."
+
+    $report.ping_gateway = $(if ($gw) { Measure-R13PingStats $gw 8 } else { $null })
+    $report.ping_wan_8_8_8_8 = Measure-R13PingStats '8.8.8.8' 8
+    $report.xdp = Test-R13XdpApplicability
+    Add-Finding 'XDP-VERDICT' 'info' ("XDP/eBPF: $($report.xdp.Verdict)")
+
+    $report.findings = $findings
+    $report.finding_count = $findings.Count
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    New-Item -ItemType Directory -Path $script:BaseDir -Force | Out-Null
+    $outPath = Join-Path $script:BaseDir ("audit-{0}.json" -f $stamp)
+    $report | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding ASCII
+    Write-R13Log 'OK' ("Audit JSON -> $outPath ({0} findings)" -f $findings.Count)
+    Write-R13Log 'ACT' '=== AUDIT DONE (nothing was changed) ==='
+    return $report
+}
+# ----------------------------------------------------------------------------
+# 03-Profiles.ps1 - Home / Office / Lecture / Restore.
+# Every mutating entry point: backup bundle FIRST, apply, adapter restart once,
+# then read-back verification with explicit PASS/FAIL log lines.
+# ----------------------------------------------------------------------------
+
+function Apply-R13CommonAdvanced {
+    param([string]$ProfileName)
+    Write-R13Log 'ACT' "Applying common advanced properties for $ProfileName (valid-value guarded)"
+    Set-R13AdvancedGuarded 'Transmit power' 'Highest' | Out-Null
+    Set-R13AdvancedGuarded 'HT mode' 'VHT mode' | Out-Null
+    Set-R13AdvancedGuarded 'Preamble Mode' 'Short & long' | Out-Null
+    Set-R13AdvancedGuarded 'Fat Channel Intolerant' 'Disabled' | Out-Null
+    Set-R13AdvancedGuarded '802.11n channel width for 2.4GHz' 'Auto' | Out-Null
+    Set-R13AdvancedGuarded '802.11n channel width for 5.2GHz' 'Auto' | Out-Null
+    Set-R13AdvancedGuarded 'Multi-Channel Concurrent' 'Disabled' | Out-Null
+    Set-R13AdvancedGuarded 'Roaming Aggressiveness' 'Lowest' | Out-Null
+    Set-R13AdvancedGuarded 'MAC Randomization' 'Disabled' | Out-Null
+    Set-R13AdvancedGuarded 'Wake on Magic Packet' 'Disabled' | Out-Null
+    Set-R13AdvancedGuarded 'Wake on Pattern Match' 'Disabled' | Out-Null
+    if ($ProfileName -eq 'Office') {
+        Set-R13AdvancedGuarded 'Preferred Band' '5G first' | Out-Null
+        # Plugged-in office: WoWLAN offloads free CPU; radio stalls are not a factor at a desk AP.
+        Set-R13AdvancedGuarded 'ARP offload for WoWLAN' 'Enabled' | Out-Null
+        Set-R13AdvancedGuarded 'NS offload for WoWLAN' 'Enabled' | Out-Null
+        Set-R13AdvancedGuarded 'GTK rekeying for WoWLAN' 'Enabled' | Out-Null
+    } else {
+        Set-R13AdvancedGuarded 'Preferred Band' '2.4G first' | Out-Null
+    }
+    # Wireless Mode is deliberately NOT forced: the HP INF in this snapshot exposes only
+    # a/b/g-family enums while the link negotiates 802.11n/VHT. Forcing would no-op/revert.
+    Write-R13Log 'SKIP' 'Wireless Mode left untouched on purpose (INF label != capability; HT/VHT verified via live link instead).'
+}
+
+function Apply-R13DriverAntiStall {
+    $nic = Get-R13Nic
+    $key = $null
+    if ($null -ne $nic) { $key = Get-R13NicKeyPath $nic }
+    if (-not $key) { Write-R13Log 'WARN' 'NIC class key not found; anti-stall registry writes skipped.'; return }
+    Write-R13Log 'ACT' "Writing anti-stall registry values to $key"
+    foreach ($name in $script:AntiStallReg.Keys) {
+        Set-R13NicRegValue $key $name ([int]$script:AntiStallReg[$name]) | Out-Null
+    }
+}
+
+function Apply-R13TcpStack {
+    Write-R13Log 'ACT' 'Applying TCP global set (matches audited live state; idempotent)'
+    $r = Invoke-R13Native 'netsh.exe' 'int tcp set global autotuninglevel=normal ecncapability=disabled timestamps=enabled initialrto=1000 hystart=disabled prr=enabled pacingprofile=always rsc=disabled'
+    Write-R13Log 'OK' ("netsh int tcp set global exit=$($r.ExitCode)")
+    $r2 = Invoke-R13Native 'netsh.exe' 'int tcp set supplemental template=internet congestionprovider=bbr2 autotuninglevel=normal initialrto=1000 minrto=300 ecncapability=disabled timestamps=enabled maxsynretransmissions=4 heuristic=disabled'
+    if ($r2.ExitCode -eq 0) {
+        Write-R13Log 'OK' 'TCP supplemental template=internet set to BBR2'
+    } else {
+        Write-R13Log 'WARN' ("TCP supplemental set rejected by this build (exit $($r2.ExitCode)); global set above still applied. Output: " + ($r2.Output -replace "`r|`n", ' ').Trim())
+    }
+    Invoke-R13Native 'netsh.exe' 'int tcp show supplemental' | Out-Null
+}
+
+function Apply-R13DnsDoh {
+    Write-R13Log 'ACT' 'Setting Wi-Fi DNS to 1.1.1.1/1.0.0.1 and registering DoH templates (UDP fallback kept: access first)'
+    try {
+        Set-DnsClientServerAddress -InterfaceAlias $script:NicName -AddressFamily IPv4 -ServerAddresses @('1.1.1.1','1.0.0.1') -ErrorAction Stop
+        Write-R13Log 'OK' 'Wi-Fi DNS servers set to 1.1.1.1, 1.0.0.1'
+    } catch { Write-R13Log 'WARN' ("Set-DnsClientServerAddress failed: " + $_.Exception.Message) }
+    foreach ($srv in @('1.1.1.1','1.0.0.1')) {
+        $tmpl = $script:DohTemplates[$srv]
+        $r = Invoke-R13Native 'netsh.exe' ("dnsclient set encryption server=$srv dohtemplate=$tmpl autoupgrade=yes udpfallback=yes")
+        if ($r.ExitCode -eq 0) { Write-R13Log 'OK' "DoH registered for $srv -> $tmpl" }
+        else { Write-R13Log 'WARN' ("DoH registration for $srv exit=$($r.ExitCode): " + ($r.Output -replace "`r|`n", ' ').Trim()) }
+    }
+    $g = Invoke-R13Native 'netsh.exe' 'dnsclient set global doh=auto dot=yes ddr=yes'
+    Write-R13Log 'OK' ("dnsclient global doh=auto exit=$($g.ExitCode)")
+    Invoke-R13Native 'ipconfig.exe' '/flushdns' | Out-Null
+}
+
+function Apply-R13MtuProbed {
+    $probed = Test-R13PathMtu '8.8.8.8'
+    if ($probed -lt 576 -or $probed -gt 1500) {
+        Write-R13Log 'WARN' "Path MTU probe inconclusive ($probed); keeping current MTU."
+        return
+    }
+    $r = Invoke-R13Native 'netsh.exe' ("int ipv4 set subinterface `"$script:NicName`" mtu=$probed store=active")
+    $r2 = Invoke-R13Native 'netsh.exe' ("int ipv4 set subinterface `"$script:NicName`" mtu=$probed store=persistent")
+    $ipf = Get-NetIPInterface -InterfaceAlias $script:NicName -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    $live = $(if ($null -ne $ipf) { [int]$ipf.NlMtu } else { -1 })
+    Write-R13Log 'OK' ("MTU set to probed $probed (live read-back $live, exits $($r.ExitCode)/$($r2.ExitCode))")
+}
+
+function Apply-R13PowerAcDcDefaults {
+    Write-R13Log 'ACT' 'Applying AC=Maximum Performance / DC=Lecture-safe power indexes'
+    Set-R13PowerIndex 'ac' $script:WirelessSubgroup $script:WirelessSetting 0 'WirelessAdapter' | Out-Null
+    Set-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting 1 'WirelessAdapter' | Out-Null
+    Set-R13PowerIndex 'ac' $script:PcieSubgroup $script:AspmSetting 0 'PCIeASPM' | Out-Null
+    Set-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting 1 'PCIeASPM' | Out-Null
+}
+
+function Set-R13BrightnessPercent {
+    param([int]$Percent)
+    try {
+        $mon = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1
+        if ($null -ne $mon) {
+            $null = Invoke-CimMethod -InputObject $mon -MethodName WmiSetBrightness -Arguments @{ Timeout = 0; Brightness = $Percent } -ErrorAction Stop
+            Write-R13Log 'OK' "Display brightness set to $Percent%"
+            return $true
+        }
+    } catch { Write-R13Log 'WARN' ("Brightness set skipped/unavailable: " + $_.Exception.Message) }
+    return $false
+}
+
+function Invoke-R13Lecture {
+    param([switch]$On)
+    Assert-R13Admin $(if ($On) { 'LectureOn' } else { 'LectureOff' })
+    if ($On) {
+        Write-R13Log 'ACT' 'LECTURE ON (battery): anti-stall radio + never-sleep display + brightness step-down'
+        Set-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting 1 'WirelessAdapter' | Out-Null
+        Set-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting 1 'PCIeASPM' | Out-Null
+        Set-R13PowerIndex 'dc' 'SUB_VIDEO' 'VIDEOIDLE' 0 'DisplayTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' 'SUB_SLEEP' 'STANDBYIDLE' 0 'SleepTimeout' | Out-Null
+        $r = Invoke-R13Native 'powercfg.exe' ("/setdcvalueindex SCHEME_CURRENT $($script:SleepSubgroup) $($script:StandbyNetSetting) 0")
+        Invoke-R13Native 'powercfg.exe' '/setactive SCHEME_CURRENT' | Out-Null
+        if ($r.ExitCode -eq 0) { Write-R13Log 'OK' 'Standby networking (DC) disabled - Modern Standby will not drain the battery hunting Wi-Fi.' }
+        else { Write-R13Log 'WARN' "Standby-networking setting not accepted by this build (exit $($r.ExitCode)); skipped." }
+        Set-R13BrightnessPercent 35 | Out-Null
+        Write-R13Log 'ACT' 'Lecture budget check: 53Wh design at 85% health = 7.51W average over 6h. Keep VP9 hardware decode on (edge://gpu / chrome://gpu -> Video Decode: Hardware accelerated) and YouTube quality at 1080p; display at 35% is the biggest lever after decode path.'
+    } else {
+        Write-R13Log 'ACT' 'LECTURE OFF: restoring display/sleep timeouts (radio indexes stay Lecture-safe by design)'
+        Set-R13PowerIndex 'dc' 'SUB_VIDEO' 'VIDEOIDLE' 600 'DisplayTimeout' | Out-Null
+        Set-R13PowerIndex 'dc' 'SUB_SLEEP' 'STANDBYIDLE' 900 'SleepTimeout' | Out-Null
+        Set-R13BrightnessPercent 70 | Out-Null
+    }
+}
+
+function Invoke-R13ApplyProfile {
+    param([string]$ProfileName)
+    Assert-R13Admin "Apply$ProfileName"
+    $backupDir = Export-R13Backup "before-Apply$ProfileName"
+    Apply-R13CommonAdvanced $ProfileName
+    Apply-R13DriverAntiStall
+    Apply-R13TcpStack
+    Apply-R13DnsDoh
+    Apply-R13MtuProbed
+    Apply-R13PowerAcDcDefaults
+    foreach ($comp in @('ms_lltdio','ms_rspndr','ms_lldp')) {
+        try { Disable-NetAdapterBinding -Name $script:NicName -ComponentID $comp -ErrorAction Stop; Write-R13Log 'OK' "Binding $comp disabled" }
+        catch { Write-R13Log 'SKIP' "Binding $comp disable skipped: $($_.Exception.Message)" }
+    }
+    try { Disable-NetAdapterRsc -Name $script:NicName -ErrorAction Stop; Write-R13Log 'OK' 'Adapter RSC disabled (matches WdiRsc=0 driver state)' }
+    catch { Write-R13Log 'SKIP' ("RSC disable skipped: " + $_.Exception.Message) }
+
+    Write-R13Log 'ACT' 'Restarting Wi-Fi adapter once so advanced/registry values take effect...'
+    try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 4 }
+    catch { Write-R13Log 'WARN' ("Adapter restart failed: " + $_.Exception.Message + ' - values apply at next reboot.') }
+
+    Write-R13Log 'ACT' '--- READ-BACK VERIFICATION ---'
+    $fails = 0
+    $pp = Get-NetAdapterAdvancedProperty -Name $script:NicName -DisplayName 'Preferred Band' -ErrorAction SilentlyContinue
+    $wantBand = $(if ($ProfileName -eq 'Office') { '5G first' } else { '2.4G first' })
+    if ($null -ne $pp -and ([string]$pp.DisplayValue -like "*$wantBand*")) { Write-R13Log 'OK' "VERIFY Preferred Band = $($pp.DisplayValue)" }
+    else { Write-R13Log 'WARN' "VERIFY Preferred Band mismatch: got '$($pp.DisplayValue)' want '*$wantBand*'. Driver may need a reboot to latch."; $fails++ }
+    $doh = (Invoke-R13Native 'netsh.exe' 'dnsclient show encryption').Output
+    if ($doh -match 'cloudflare-dns\.com') { Write-R13Log 'OK' 'VERIFY DoH template registered for Cloudflare' }
+    else { Write-R13Log 'WARN' 'VERIFY DoH template NOT found in dnsclient show encryption output.'; $fails++ }
+    $dcw = Get-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting
+    if ($dcw -eq 1) { Write-R13Log 'OK' 'VERIFY DC wireless power saving = 1 (Low Power Saving)' }
+    else { Write-R13Log 'WARN' "VERIFY DC wireless = $dcw, expected 1."; $fails++ }
+    $tcpTxt = (Invoke-R13Native 'netsh.exe' 'int tcp show supplemental').Output
+    if ($tcpTxt -match 'bbr2') { Write-R13Log 'OK' 'VERIFY TCP supplemental shows BBR2' }
+    else { Write-R13Log 'WARN' 'VERIFY BBR2 not shown in supplemental output (see audit).'; $fails++ }
+    if ($fails -eq 0) { Write-R13Log 'OK' "Apply$ProfileName complete: all read-backs PASS. Backup: $backupDir" }
+    else { Write-R13Log 'WARN' "Apply$ProfileName finished with $fails read-back mismatch(es). Backup: $backupDir - run Audit and Restore if needed." }
+    return @{ Backup = $backupDir; VerifyFailures = $fails }
+}
+
+function Invoke-R13Restore {
+    Assert-R13Admin 'Restore'
+    $dir = $BackupPath
+    if (-not $dir) { $dir = Get-R13LatestBackup }
+    if (-not $dir -or -not (Test-Path (Join-Path $dir 'manifest.json'))) {
+        Write-R13Log 'ERR' 'No backup manifest found. Run ApplyHome once first (it creates the backup), or pass -BackupPath.'
+        return
+    }
+    $preDir = Export-R13Backup 'before-Restore'
+    Write-R13Log 'ACT' "Restoring recorded scalar values from $dir (pre-restore backup: $preDir)"
+    $man = Get-Content (Join-Path $dir 'manifest.json') -Raw | ConvertFrom-Json
+    if ($man.wifi_mtu_before -gt 0) {
+        Invoke-R13Native 'netsh.exe' ("int ipv4 set subinterface `"$script:NicName`" mtu=$($man.wifi_mtu_before) store=persistent") | Out-Null
+        Write-R13Log 'OK' "MTU restored to $($man.wifi_mtu_before)"
+    }
+    if ($man.dns_before -and @($man.dns_before).Count -gt 0) {
+        try { Set-DnsClientServerAddress -InterfaceAlias $script:NicName -AddressFamily IPv4 -ServerAddresses @($man.dns_before) -ErrorAction Stop; Write-R13Log 'OK' "DNS restored to $($man.dns_before -join ',')" }
+        catch { Write-R13Log 'WARN' ("DNS restore failed: " + $_.Exception.Message) }
+    } else {
+        try { Set-DnsClientServerAddress -InterfaceAlias $script:NicName -ResetServerAddresses -ErrorAction Stop; Write-R13Log 'OK' 'DNS reset to DHCP (recorded state was DHCP)' }
+        catch { Write-R13Log 'WARN' ("DNS reset failed: " + $_.Exception.Message) }
+    }
+    if ($man.power) {
+        if ($man.power.ac_wireless -ge 0) { Set-R13PowerIndex 'ac' $script:WirelessSubgroup $script:WirelessSetting ([int]$man.power.ac_wireless) 'WirelessAdapter' | Out-Null }
+        if ($man.power.dc_wireless -ge 0) { Set-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting ([int]$man.power.dc_wireless) 'WirelessAdapter' | Out-Null }
+        if ($man.power.ac_aspm -ge 0) { Set-R13PowerIndex 'ac' $script:PcieSubgroup $script:AspmSetting ([int]$man.power.ac_aspm) 'PCIeASPM' | Out-Null }
+        if ($man.power.dc_aspm -ge 0) { Set-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting ([int]$man.power.dc_aspm) 'PCIeASPM' | Out-Null }
+    }
+    if ($man.prefer_band_before) {
+        $tok = ([string]$man.prefer_band_before -replace '^\d+\.\s*', '').Trim()
+        $tok = ($tok -split '\s*\(')[0].Trim()
+        Set-R13AdvancedGuarded 'Preferred Band' $tok | Out-Null
+    }
+    Invoke-R13Native 'netsh.exe' 'int tcp reset' | Out-Null
+    Write-R13Log 'OK' 'TCP stack reset to Windows defaults (netsh int tcp reset)'
+    $del = Invoke-R13Native 'netsh.exe' 'dnsclient delete global all'
+    Write-R13Log 'OK' ("dnsclient global reset to defaults (exit $($del.ExitCode))")
+    if ($RestoreImportedRegistry) {
+        Write-R13Log 'WARN' '-RestoreImportedRegistry set: importing .reg files from backup (this can clobber keys changed since).'
+        foreach ($regFile in (Get-ChildItem $dir -Filter '*.reg' -ErrorAction SilentlyContinue)) {
+            $ri = Invoke-R13Native 'reg.exe' ("import `"$($regFile.FullName)`"")
+            Write-R13Log 'OK' ("Imported $($regFile.Name) exit=$($ri.ExitCode)")
+        }
+    } else {
+        Write-R13Log 'SKIP' 'Registry .reg imports skipped (pass -RestoreImportedRegistry only if scalar restore is not enough).'
+    }
+    Write-R13Log 'OK' 'Restore complete. Reboot once to latch adapter values.'
+}
+# ----------------------------------------------------------------------------
+# 04-XdpProbe.ps1 - XDP / eBPF applicability probe for THIS hardware + OS SKU.
+# Upstream facts (microsoft/xdp-for-windows docs/usage.md, fetched 2026-12-31):
+#   * Prerequisites: Windows Server 2022 or 2025, x64. Client SKUs unsupported.
+#   * Generic XDP inspects the NBL data path of any NDIS interface.
+#   * Native XDP requires an updated NDIS driver (miniport-side support).
+#   * Test-signed builds need test-signing ON + Secure Boot OFF.
+# RTWlanE is a WDI native-802.11 miniport: frames are decrypted/aggregated by
+# firmware+miniport before NDIS indication, so even generic XDP above it cannot
+# recover airtime or exceed the negotiated PHY rate. Probe reports, never installs.
+# ----------------------------------------------------------------------------
+
+function Test-R13XdpApplicability {
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $caption = $(if ($null -ne $os) { [string]$os.Caption } else { 'Unknown' })
+    $isServer = ($caption -match 'Server')
+    $xdpSvc = Get-Service -Name 'xdp' -ErrorAction SilentlyContinue
+    $ebpfSvc = Get-Service -Name 'eBPFSvc' -ErrorAction SilentlyContinue
+    $xdpcfg = Get-Command 'xdpcfg.exe' -ErrorAction SilentlyContinue
+    $sb = 'Unknown'
+    try { $sb = [string](Confirm-SecureBootUEFI -ErrorAction Stop) } catch { $sb = 'Unknown (Confirm-SecureBootUEFI unavailable)' }
+    $vbs = 'Unknown'
+    try {
+        $dg = Get-CimInstance -ClassName Win32_DeviceGuard -Namespace 'root\Microsoft\Windows\DeviceGuard' -ErrorAction Stop
+        $vbs = [string]$dg.VirtualizationBasedSecurityStatus
+    } catch { $vbs = 'Unknown' }
+    $verdict = ''
+    if (-not $isServer) {
+        $verdict = 'DO-NOT-INSTALL-XDP-ON-THIS-CLIENT-OS: upstream supports Server 2022/2025 only; generic XDP would sit ABOVE the RTWlanE WDI miniport (802.11 already aggregated/decrypted) and test builds would force Secure Boot off against running VBS. The achievable fast-path on this machine is BBR2+pacing, QUIC/HTTP3 to YouTube, driver offloads and the anti-stall profile - all applied by ApplyHome.'
+    } else {
+        $verdict = 'SERVER-OS-DETECTED: generic XDP may bind to NDIS interfaces; native XDP still requires a miniport that implements it (no evidence RTWlanE does). Lab-validate on a spare adapter first; XDP v1.4.0 + eBPF v1.8.0 are the current upstream versions.'
+    }
+    return [ordered]@{
+        OsCaption = $caption
+        IsServerOS = [bool]$isServer
+        XdpServicePresent = [bool]$xdpSvc
+        XdpServiceStatus = $(if ($null -ne $xdpSvc) { [string]$xdpSvc.Status } else { 'absent' })
+        EbpfServicePresent = [bool]$ebpfSvc
+        XdpcfgPresent = [bool]$xdpcfg
+        SecureBoot = $sb
+        VbsStatus = $vbs
+        AdapterMiniport = 'RTWlanE (Realtek WDI native 802.11)'
+        NativeXdpEvidenceForRTWlanE = 'none found in vendor/Microsoft docs as of 2026-12-31'
+        UpstreamXdpLatest = 'v1.4.0 (2026-07-29, api.github.com)'
+        UpstreamEbpfLatestTag = 'v1.8.0 (api.github.com tags; no GitHub Release object)'
+        Verdict = $verdict
+    }
+}
+
+function Invoke-R13XdpProbe {
+    Write-R13Log 'ACT' '=== XDP / eBPF APPLICABILITY PROBE (read-only, installs nothing) ==='
+    $r = Test-R13XdpApplicability
+    foreach ($k in $r.Keys) { Write-R13Log 'ACT' ("{0}: {1}" -f $k, $r[$k]) }
+    Write-R13Log 'ACT' 'Workaround that achieves the XDP *goal* on this client (no kernel driver risk): (1) BBR2 + pacing=always already in TCP profile; (2) QUIC on in Chrome/Edge bypasses TCP head-of-line loss for YouTube; (3) RSS is enabled and driver offloads stay on; (4) anti-stall LPS/ASPM-off removes the tail latency XDP is usually chased for on Wi-Fi clients.'
+    return $r
+}
+# ----------------------------------------------------------------------------
+# 05-Main.ps1 - mode dispatch + AC/SSID watcher (the automation 2022 lacked).
+# Watcher signature = AC|Band|SSID. It only touches powercfg indexes and, on a
+# band/profile transition, Preferred Band (+ one adapter restart). It never
+# restarts the adapter repeatedly and never re-runs the full apply pipeline.
+# ----------------------------------------------------------------------------
+
+function Get-R13AcState {
+    try {
+        $b = Get-CimInstance Win32_Battery -ErrorAction Stop | Select-Object -First 1
+        if ($null -ne $b) { return ([int]$b.BatteryStatus -eq 2) }
+    } catch { }
+    return $true
+}
+
+function Invoke-R13WatchStep {
+    param([string]$LastSignature)
+    $ac = Get-R13AcState
+    $link = Get-R13WlanInterfaces
+    $band = ''
+    if ($link.ContainsKey('Band')) { $band = [string]$link['Band'] }
+    elseif ($link.ContainsKey('Radio type')) { $band = [string]$link['Radio type'] }
+    $ssid = ''
+    if ($link.ContainsKey('SSID')) { $ssid = [string]$link['SSID'] }
+    $isOffice = $false
+    if ($band -match '5') { $isOffice = $true }
+    if ($OfficeSsidHint -and $ssid -like "*$OfficeSsidHint*") { $isOffice = $true }
+    if ($HomeSsidHint -and $ssid -like "*$HomeSsidHint*") { $isOffice = $false }
+    $profile = $(if ($isOffice) { 'Office' } else { 'Home' })
+    $sig = "{0}|{1}|{2}|{3}" -f $ac, $band, $ssid, $profile
+    if ($sig -eq $LastSignature) { return $LastSignature }
+    Write-R13Log 'ACT' ("Watcher transition: AC=$ac Band='$band' SSID='$ssid' -> $profile signature changed")
+    if ($ac) {
+        Set-R13PowerIndex 'ac' $script:WirelessSubgroup $script:WirelessSetting 0 'WirelessAdapter' | Out-Null
+        Set-R13PowerIndex 'ac' $script:PcieSubgroup $script:AspmSetting 0 'PCIeASPM' | Out-Null
+        $tok = $(if ($isOffice) { '5G first' } else { '2.4G first' })
+        if (Set-R13AdvancedGuarded 'Preferred Band' $tok) {
+            try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3 }
+            catch { Write-R13Log 'WARN' ("Watcher adapter restart failed: " + $_.Exception.Message) }
+        }
+    } else {
+        Write-R13Log 'ACT' 'On battery: applying Lecture DC indexes (display/sleep timeouts untouched by watcher - use -Mode LectureOn explicitly).'
+        Set-R13PowerIndex 'dc' $script:WirelessSubgroup $script:WirelessSetting 1 'WirelessAdapter' | Out-Null
+        Set-R13PowerIndex 'dc' $script:PcieSubgroup $script:AspmSetting 1 'PCIeASPM' | Out-Null
+        $tok = $(if ($isOffice) { '5G first' } else { '2.4G first' })
+        if (Set-R13AdvancedGuarded 'Preferred Band' $tok) {
+            try { Restart-NetAdapter -Name $script:NicName -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3 }
+            catch { Write-R13Log 'WARN' ("Watcher adapter restart failed: " + $_.Exception.Message) }
+        }
+    }
+    return $sig
+}
+
+function Invoke-R13Watch {
+    Assert-R13Admin 'Watch'
+    Write-R13Log 'ACT' ("Watcher started (interval ${WatchIntervalSeconds}s). Ctrl+C to stop. It only reacts to AC/band/SSID transitions.")
+    $sig = ''
+    while ($true) {
+        try { $sig = Invoke-R13WatchStep $sig }
+        catch { Write-R13Log 'WARN' ("Watcher step failed (continuing): " + $_.Exception.Message) }
+        Start-Sleep -Seconds $WatchIntervalSeconds
+    }
+}
+
+function Install-R13WatcherTask {
+    Assert-R13Admin 'InstallWatcherTask'
+    $scriptPath = $PSCommandPath
+    if (-not $scriptPath) { throw 'Cannot determine script path; run from a .ps1 file, not pasted input.' }
+    Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"{0}`" -Mode Watch" -f $scriptPath)
+    $trig = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $script:TaskName -Action $action -Trigger $trig -Principal $principal -Settings $settings -Force | Out-Null
+    Write-R13Log 'OK' "Scheduled task '$($script:TaskName)' installed (AtLogOn, Highest, RestartCount 3)."
+}
+
+function Uninstall-R13WatcherTask {
+    Assert-R13Admin 'UninstallWatcherTask'
+    Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Write-R13Log 'OK' "Scheduled task '$($script:TaskName)' removed (if present). Watch loop stopped via task end if running."
+}
+
+# ------------------------------- dispatch -----------------------------------
+Write-R13Log 'ACT' ("NetForge-Reach13 mode=$Mode nic=$NicName host=$env:COMPUTERNAME user=$env:USERNAME admin=$(Test-R13Admin)")
+switch ($Mode) {
+    'Audit'                { Invoke-R13Audit | Out-Null }
+    'XdpProbe'             { Invoke-R13XdpProbe | Out-Null }
+    'ApplyHome'            { Invoke-R13ApplyProfile 'Home' | Out-Null }
+    'ApplyOffice'          { Invoke-R13ApplyProfile 'Office' | Out-Null }
+    'LectureOn'            { Invoke-R13Lecture -On }
+    'LectureOff'           { Invoke-R13Lecture }
+    'Restore'              { Invoke-R13Restore }
+    'Watch'                { Invoke-R13Watch }
+    'InstallWatcherTask'   { Install-R13WatcherTask }
+    'UninstallWatcherTask' { Uninstall-R13WatcherTask }
+}
+Write-R13Log 'ACT' "Done: $Mode"

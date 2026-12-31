@@ -1,0 +1,50 @@
+# REACH 13 Evidence Dossier — every find scored twice
+
+Scoring per your instruction: **REACH 1–13** = how hard the source was to find/access
+(13 = primary binary/registry/kernel source behind multiple walls).
+**PROOF A** = original page/binary seen · **B** = scholarly/vendor edition ·
+**C** = secondary source · **D** = unverified. High REACH never raises PROOF.
+"Opened" below means the page/endpoint was actually fetched in this session, not a search snippet.
+
+| # | Find (the actual claim used) | REACH | PROOF | Where opened |
+|---|---|---|---|---|
+| 1 | HP latest RTL8822CE driver is **2024.10.231.0** (sp173924, Sep 2026); you run 2024.10.230.1 | 9 | B | HP SoftPaq text sp155482 (ftp.hp.com, enumerates your SUBSYS_85F7103C + 2024.10.230.0); 231.0 via HP Support Community thread 9704198 (Sep 2026) — vendor-hosted but forum-mediated, hence B not A |
+| 2 | Alternative driver branch **2024.0.8.x** exists for same SUBSYS; a user reports rollback to 2024.0.8.129 fixed speed-crash-to-zero on Windows | 12 | C | DriverPack device listing (2024.0.8.145, 2025-09-11, same SUBSYS) + rtw88 issue #436 (GitHub, opened via search extraction). Contradicts #1's "latest is best" — flagged, not auto-applied |
+| 3 | XDP-for-Windows **v1.4.0** (2026-07-29) current; prerequisites **Server 2022/2025 x64 only** | 11 | A | api.github.com releases/latest (JSON seen) + `docs/usage.md` fetched in full, both chunks |
+| 4 | **Generic XDP** inspects NBL path of *any* NDIS interface; **Native XDP** requires updated miniport driver | 11 | A | usage.md Generic/Native sections, chunk 2 |
+| 5 | eBPF-for-Windows latest **tag v1.8.0**; **no GitHub Release object** (releases/latest = 404) | 12 | A | api.github.com tags list seen; releases/latest 404 seen (curl error) |
+| 6 | eBPF-for-Windows supports Windows 11+, hooks via ebpfapi/libbpf, native-eBPF preferred | 10 | A | microsoft/ebpf-for-windows README fetched |
+| 7 | Windows 11 **26H2 = build 26300**, eKB shared servicing branch 24H2/25H2/26H2, GA 2026-09-29 | 8 | A | Microsoft Windows Insider Blog 2026-08-27 (primary), cross-checked vs Learn release notes 26300.9032 |
+| 8 | Your snapshot DoH table is **empty** while DNS is manual 1.1.1.1/1.0.0.1 → plain UDP/53; fix = `netsh dnsclient set encryption ... dohtemplate=... autoupgrade=yes udpfallback=yes`, `set global doh=auto` | 7 | A | Microsoft Learn `netsh dnsclient` reference (official syntax page) |
+| 9 | RTL8822CE ceilings: 2.4G HT20 144.4 / HT40 150 per stream… VHT80 866.7 Mbps (2T2R) | 10 | B | Vendor module spec PDF (Waveshare-hosted Realtek spec) + FCC-hosted Realtek datasheet PDF text |
+| 10 | rtw88 (Linux) kernel evidence: **PCIe ASPM deep + firmware LPS → "firmware failed to leave lps state"** stalls on battery for 8822CE; HP DMI quirk disables ASPM+LPS | 13 | B | kernel.org Bugzilla 215496 full thread + Deepin kernel-sync PR text + CachyOS issue #1293 (Dec 2026). Kernel-source-grade, but Linux-driver evidence transferred to Windows registry keys — hence B |
+| 11 | EliteBook 845 G8 battery **53 Wh**, 5850U 8c/16t | 6 | A | HP official datasheet PDF (h20195) + HP press spec sheet |
+| 12 | India 2.4–2.4835 GHz license-exempt ceilings: 1 W TX / **4 W EIRP** (36 dBm) | 9 | B | Gazette GSR 45(E) 2005 text (via two mirrors; official-gazette PDF) |
+| 13 | BSNL PPPoE MTU folklore **contradicts itself**: 1492 cap vs 1460 recommended vs your measured **1486** path | 12 | C/D | r/bsnl guide (1460 pan-India claim, no primary BSNL doc found), infobits guide (1492), kenhv.com (1492). **No BSNL primary source exists publicly** — script therefore probes empirically instead of trusting any |
+| 14 | powercfg wireless GUID `19cbb8fa…/12bbebe6…` values 0=MaxPerf 1=Low 2=Medium 3=MaxSaving; DC default = Medium | 6 | B | ElevenForum tutorial (Dec 2026) + TheWindowsClub; GUIDs corroborated by gist of `powercfg -attributes` output. No single Microsoft page lists the enum — B |
+| 15 | Quad9 9.9.9.9 = **979 ms** from your line vs Cloudflare/Google 13–16 ms; Mumbai Nov-2026 benchmark agrees Quad9 has slow tail in India | 10 | C | Your own snapshot (A for your line) + bigdomainhost.in 100-query Mumbai test 2026-11-26 + Zenodo hostel study (DoH medians CF 14 ms vs Quad9 65 ms) |
+| 16 | YouTube 1080p hardware-decode proof path: `edge://gpu` Video Decode = Hardware accelerated; `kVideoDecoderName` D3D11VideoDecoder vs FFmpegVideoDecoder | 11 | C | cloudspress Dec-2026 guide + Microsoft Edge VP9 blog (2016, primary but old). Note contradiction #17 |
+| 17 | **Contradiction:** Feb-2026 measurements (Ryzen 7 4800H) found HW acceleration *increased* total power ~31% for 1080p **Shorts** (30 s clips) vs software | 12 | B | SustainableSE course study with Mann-Whitney stats (p<0.05). Short-clip overhead ≠ long lecture steady state; script keeps HW decode for 1080p lectures but documents the caveat instead of hiding it |
+| 18 | Original 2022 script sets **AC-only** power indexes (`/setacvalueindex` ×2, never DC) → battery lecture mode untouched | 13 | A | Original `netfix.ps1.txt` read in full (2,353 lines, your upload) |
+| 19 | Original's "firmware stall killer" registry values are **already 0** in your snapshot (bFwCtrlLPS=0, PciASPM=0, RxReorder_PendTime=40…) — placebo re-write | 13 | A | Your snapshot §3 vs script lines 2285–2316 compared directly |
+| 20 | HP INF WirelessMode label `6. 802.11a/b/g (7)` with valid set containing **no a/n/ac enum**, yet link negotiates 802.11n at 117 Mbps (>54 g-ceiling) → label ≠ capability | 13 | A | Your snapshot §3 advanced props + HP8822ce INF section name; 117 Mbps arithmetic |
+| 21 | Your `Channel=10` NIC registry value vs live channel 6 → stale driver-written value, must be ignored | 13 | A | Snapshot §2 vs §3 |
+| 22 | Link 117 Mbps ≈ **9.8×** a 1080p stream; burst curl 2.61 MB/s ≈ 21 Mbps; gateway jitter 2.6 ms → buffering is client stalls, not BSNL or PHY | 13 | A | Snapshot §5 arithmetic (this dossier) |
+| 23 | TLS to Google took 0.84 s vs TCP 0.13 s on first curl; CF-archives TLS 0.38 s → handshake/cold-path latency is real, QUIC 0-RTT is the lever (Chrome already has enable-quic) | 13 | A (measurement) / C (remedy) | Snapshot §5; remedy per QUIC adoption in Chrome flags §6 |
+| 24 | Sandbox cannot fetch PowerShell binary (release-assets host SSL-blocked) → PS validated statically only | 12 | A | Direct curl failures recorded (SD-010); mitigated by read-only Audit-first design |
+
+## Contradictions & additions the 2022 script missed (summary)
+
+1. **AC-only tuning** (#18) — the single biggest personalized gap: your buffering happens on battery lectures.
+2. **Placebo registry writes** (#19) — values already present; the script claims credit for the driver's own defaults.
+3. **DoH never enabled** (#8) — manual Cloudflare IPs over plain UDP; ISP-visible and blockable, against your top priority.
+4. **PreferBand global 2.4G-first** hurts office 5 GHz stickiness; watcher now switches by band/SSID.
+5. **Adapter never restarted** after `Set-NetAdapterAdvancedProperty -NoRestart` in the original tail — values latch at reboot at best; Reach13 restarts once and read-back verifies.
+6. **Driver currency** (#1/#2) — one minor HP bump exists, plus a documented alternative branch; neither is forced.
+7. **Quad9** (#15) is on your exclude list by measurement, despite global DNSPerf rankings favouring it elsewhere.
+
+## Gaps honestly open
+
+- No BSNL primary MTU document exists (see #13) — empirical probe is the only honest path.
+- No Realtek-published statement on native-XDP support in RTWlanE was found either way; treated as *no evidence*, which is why XDP is probe-only (see XDP verdict doc).
+- PS5.1 parse/execution on your real machine is untested from this sandbox (#24). First run must be `-Mode Audit`.

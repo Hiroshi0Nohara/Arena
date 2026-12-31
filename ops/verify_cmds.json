@@ -1,30 +1,12 @@
 {
-  "configured": false,
+  "configured": true,
   "active_profile": "custom",
   "timeout_seconds_per_cmd": 180,
-  "commands": [],
-  "presets_reference": {
-    "node_ts_fullstack": [
-      "npx tsc --noEmit",
-      "npm run lint",
-      "npm run build",
-      "npm test -- --run"
-    ],
-    "python_fastapi": [
-      "python3 -m ruff check .",
-      "python3 -m mypy src",
-      "python3 -m pytest -q"
-    ],
-    "go_service": [
-      "go vet ./...",
-      "go test -race ./...",
-      "go build ./..."
-    ],
-    "rust_service": [
-      "cargo clippy --all-targets -- -D warnings",
-      "cargo test",
-      "cargo build --release"
-    ]
-  },
-  "instructions_for_agent": "Set configured=true and populate commands with exact real lint, typecheck, build, test, and live HTTP smoke commands (e.g. starting server in background, probing via ops/browser_probe.py, then killing server)."
+  "commands": [
+    "python3 -m py_compile tools/audit_snapshot.py tools/build_ps1.py tools/dashboard.py tests/test_reach13.py tests/smoke_dashboard.py",
+    "python3 tools/build_ps1.py --check",
+    "python3 -m unittest discover -s tests -v",
+    "python3 tests/smoke_dashboard.py"
+  ],
+  "presets_reference": {}
 }

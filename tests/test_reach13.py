@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Reach13 contract tests: audit rules, PowerShell static contract, build, dashboard."""
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import audit_snapshot as A  # noqa: E402
+
+
+def load_fixture():
+    return json.loads((ROOT / "fixtures" / "sample_snapshot.json").read_text(encoding="utf-8"))
+
+
+def ps_text():
+    return (ROOT / "NetForge-Reach13.ps1").read_text(encoding="utf-8")
+
+
+def strip_ps_strings_comments(text):
+    """Remove PS single/double quoted strings and #-comments for balance checks."""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == "'":
+            i += 1
+            while i < n:
+                if text[i] == "'":
+                    if i + 1 < n and text[i + 1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            out.append("''")
+            continue
+        if c == '"':
+            i += 1
+            while i < n:
+                if text[i] == "`":
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            out.append('""')
+            continue
+        if c == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+class AuditRuleTests(unittest.TestCase):
+    def setUp(self):
+        self.rep = A.audit(load_fixture())
+        self.codes = {f["code"] for f in self.rep["findings"]}
+
+    def test_driver_outdated_detected(self):
+        self.assertIn("2024.10.230.1", str(self.rep["findings"]))
+        self.assertIn("DRIVER-UPDATE", self.codes)
+        self.assertTrue(A.driver_is_outdated("2024.10.230.1"))
+        self.assertFalse(A.driver_is_outdated("2024.10.231.0"))
+        self.assertFalse(A.driver_is_outdated("2024.10.231.5"))
+
+    def test_doh_missing_high(self):
+        self.assertIn("DOH-MISSING", self.codes)
+
+    def test_quad9_path_flagged(self):
+        self.assertIn("QUAD9-PATH", self.codes)
+
+    def test_battery_6h_budget(self):
+        self.assertEqual(A.battery_budget_w(53, 85, 6), 7.51)
+        self.assertEqual(self.rep["battery_6h_budget_w_at_85pct"], 7.51)
+        with self.assertRaises(ValueError):
+            A.battery_budget_w(53, 85, 0)
+
+    def test_link_margin_and_preferband(self):
+        self.assertIn("LINK-MARGIN", self.codes)
+        self.assertIn("PREFERBAND-HOME-ONLY", self.codes)
+        self.assertIn("WIRELESSMODE-LABEL", self.codes)
+
+    def test_dns_median(self):
+        self.assertEqual(A.dns_median_ms({"a": 10, "b": 20, "c": 999}), 20)
+        self.assertEqual(A.dns_median_ms({}), 0.0)
+
+    def test_phy_ceilings_sane(self):
+        self.assertEqual(A.PHY_CEILINGS_MBPS["5GHz VHT80"], 866.7)
+        self.assertGreater(A.PHY_CEILINGS_MBPS["2.4GHz HT20"], 144.0 - 0.5)
+
+
+class PowerShellContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = ps_text()
+        cls.stripped = strip_ps_strings_comments(cls.text)
+
+    def test_deliverable_exists_and_nontrivial(self):
+        self.assertGreater(len(self.text), 20000)
+
+    def test_no_ps7_only_syntax(self):
+        self.assertNotIn("??", self.stripped)
+        self.assertNotIn("?.", self.stripped)
+
+    def test_balanced_delimiters(self):
+        for open_c, close_c in [("{", "}"), ("(", ")"), ("[", "]")]:
+            self.assertEqual(self.stripped.count(open_c), self.stripped.count(close_c),
+                             "unbalanced %s%s" % (open_c, close_c))
+
+    def test_param_block_first_statement(self):
+        idx = self.text.index("[CmdletBinding()]")
+        head = self.text[:idx]
+        self.assertNotIn("function ", head)
+
+    def test_required_modes_present(self):
+        for m in ["'Audit'", "'ApplyHome'", "'ApplyOffice'", "'LectureOn'", "'Restore'", "'Watch'", "'XdpProbe'"]:
+            self.assertIn(m, self.text)
+
+    def test_contract_constants_synced(self):
+        self.assertIn(A.KNOWN_LATEST_DRIVER, self.text)
+        self.assertIn(A.WIRELESS_SUBGROUP, self.text)
+        self.assertIn(A.WIRELESS_SETTING, self.text)
+        for tmpl in A.DOH_TEMPLATES.values():
+            self.assertIn(tmpl, self.text)
+
+    def test_key_commands_present(self):
+        for token in [
+            "dnsclient set encryption",
+            "doh=auto",
+            "congestionprovider=bbr2",
+            "int tcp set global",
+            "set subinterface",
+            "Disable-NetAdapterRsc",
+            "Export-R13Backup",
+            "manifest.json",
+            "DO-NOT-INSTALL-XDP-ON-THIS-CLIENT-OS",
+            "bFwCtrlLPS",
+            "Scan_IPSEnable",
+        ]:
+            self.assertIn(token, self.text)
+
+    def test_wireless_mode_never_forced(self):
+        # The guarded setter must never be called with Wireless Mode as DisplayName set target.
+        self.assertNotIn("Set-R13AdvancedGuarded 'Wireless Mode'", self.text)
+
+    def test_lecture_dc_values(self):
+        src03 = (ROOT / "src" / "ps" / "03-Profiles.ps1").read_text(encoding="utf-8")
+        self.assertIn("WirelessSetting 1", src03)
+        self.assertIn("AspmSetting 1", src03)
+        self.assertIn("AspmSetting 0", src03)
+
+    def test_build_check_passes(self):
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "build_ps1.py"), "--check"],
+                           cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CHECK_OK", r.stdout)
+
+
+class StackLockTests(unittest.TestCase):
+    def test_stack_locked(self):
+        lock = json.loads((ROOT / "ops" / "stack.lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(lock["status"], "LOCKED")
+        self.assertGreaterEqual(len(lock["packages"]), 3)
+        for name, info in lock["packages"].items():
+            self.assertTrue(info.get("version"), name)
+            self.assertTrue(str(info.get("source_uri", "")).startswith("http"), name)
+
+
+class DashboardSmokeTests(unittest.TestCase):
+    def test_dashboard_smoke(self):
+        r = subprocess.run([sys.executable, str(ROOT / "tests" / "smoke_dashboard.py")],
+                           cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SMOKE_PASS", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

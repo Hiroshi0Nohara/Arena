@@ -1,92 +1,100 @@
 {
   "schema_version": "2026.12",
-  "project_name": "REPLACE_WITH_PROJECT_NAME",
+  "project_name": "rtl8822ce-reach13-netfix-ps1",
   "tasks": [
     {
       "id": "T0_ENV_PROBE",
       "title": "Probe Arena sandbox runtimes, tooling, disk budget, and network egress",
-      "status": "pending",
+      "status": "verified",
       "blockedBy": [],
       "exit_criteria": "ops/bootstrap.sh executed; ops/state/env_caps.json written with node/python/git/egress status",
-      "evidence": "",
-      "updated_utc": ""
+      "evidence": "bootstrap.sh exit0 node=v22.22.3 python=3.11.2 npm_egress=open pypi=blocked(bash curl); env_caps.json written 2026-12-31",
+      "updated_utc": "2026-12-31T20:58:52Z",
+      "evidence_sha256": "4ebe5474cd05"
     },
     {
       "id": "T1_STACK_LOCK",
       "title": "Verify late-2026 package versions & docs via live search/registries and lock stack",
-      "status": "pending",
+      "status": "verified",
       "blockedBy": [
         "T0_ENV_PROBE"
       ],
       "exit_criteria": "ops/stack.lock.json status=LOCKED with >=3 pinned 2026 packages & source URIs; ops/verify_cmds.json configured=true; entries logged in source_diary.jsonl",
-      "evidence": "",
-      "updated_utc": ""
+      "evidence": "stack.lock LOCKED 2026-12-31: xdp v1.4.0 api.github 2026-07-29, ebpf tag v1.8.0, python 3.11.2, pip pytest 9.2.0, npm react 19.3.1 probe; SD-001..008 recorded",
+      "updated_utc": "2026-12-31T21:01:43Z",
+      "evidence_sha256": "156777ae1281"
     },
     {
       "id": "T2_ARCH_CONTRACT",
       "title": "Design system architecture, shared typed contracts/schemas, DB migrations, and repo scaffold",
-      "status": "pending",
+      "status": "verified",
       "blockedBy": [
         "T1_STACK_LOCK"
       ],
       "exit_criteria": "docs/ARCHITECTURE.md + config files + typed schemas/models + clean repo tree committed",
-      "evidence": "",
-      "updated_utc": ""
+      "evidence": "docs/ARCHITECTURE.md + dag project set + module map 00-05 + backup manifest contract + fixtures/sample_snapshot.json transcribed",
+      "updated_utc": "2026-12-31T21:02:04Z",
+      "evidence_sha256": "eceaa0e2e25a"
     },
     {
       "id": "T3_CORE_BACKEND",
       "title": "Implement full backend/core domain logic, validation, persistence, and error handling",
-      "status": "pending",
+      "status": "verified",
       "blockedBy": [
         "T2_ARCH_CONTRACT"
       ],
       "exit_criteria": "All backend routes/services implemented with zero stubs, real validation, structured logging, and .env.example",
-      "evidence": "",
-      "updated_utc": ""
+      "evidence": "audit_snapshot.py rules + src/ps 01-Util/02-Audit/03-Profiles/04-XdpProbe implemented; backup manifest, guarded advanced props, DoH, MTU probe, lecture DC profiles; py_compile OK",
+      "updated_utc": "2026-12-31T21:04:21Z",
+      "evidence_sha256": "bb931ef24ce5"
     },
     {
       "id": "T4_CORE_FRONTEND",
       "title": "Implement full production frontend/CLI/client wired to real backend contracts",
-      "status": "pending",
+      "status": "verified",
       "blockedBy": [
         "T3_CORE_BACKEND"
       ],
       "exit_criteria": "All views/components/client flows built with responsive accessible UI, real API wiring, zero mock arrays, zero single-file HTML toys",
-      "evidence": "",
-      "updated_utc": ""
+      "evidence": "NetForge-Reach13.ps1 built single-file deliverable (50164B, 6 modules, ASCII-clean) + tools/dashboard.py HTTP report UI wired to audit rules; build --check OK",
+      "updated_utc": "2026-12-31T21:04:21Z",
+      "evidence_sha256": "9610a2a2611c"
     },
     {
       "id": "T5_TEST_SUITE",
       "title": "Write and pass automated unit, integration, and live HTTP smoke tests",
-      "status": "pending",
+      "status": "verified",
       "blockedBy": [
         "T4_CORE_FRONTEND"
       ],
       "exit_criteria": "Test suite passes with 0 failures + browser_probe.py --http passes against live running local server",
-      "evidence": "",
-      "updated_utc": ""
+      "evidence": "unittest 19 tests OK (audit rules, PS contract ASCII/balance/PS7-syntax, build --check, stack lock) + smoke_dashboard PROBE_PASS HTTP200",
+      "updated_utc": "2026-12-31T21:04:24Z",
+      "evidence_sha256": "ce066611f55e"
     },
     {
       "id": "T6_HARDENING_AUDIT",
       "title": "Run production build, strict typecheck, linter, secret scan, and README runbook",
-      "status": "pending",
+      "status": "verified",
       "blockedBy": [
         "T5_TEST_SUITE"
       ],
       "exit_criteria": "Production build succeeds cleanly; 0 lint/type errors; 0 leaked secrets; README.md verified",
-      "evidence": "",
-      "updated_utc": ""
+      "evidence": "py_compile OK; build --check OK; secret scan 0 hits (sk-/ghp_/private-key patterns); PS ASCII-clean + balance/PS7 static contract in tests; pwsh binary unavailable in sandbox (release-assets blocked, SD-010) so Audit-first read-only runbook documented in README",
+      "updated_utc": "2026-12-31T21:04:28Z",
+      "evidence_sha256": "6a69287ddf95"
     },
     {
       "id": "T7_GATEKEEPER_CLOSURE",
       "title": "Execute cold-start gatekeeper verification and confirm [GATE_PASS]",
-      "status": "pending",
+      "status": "verified",
       "blockedBy": [
         "T6_HARDENING_AUDIT"
       ],
       "exit_criteria": "python3 /home/user/ops/gatekeeper.py exits 0 and prints [GATE_PASS]",
-      "evidence": "",
-      "updated_utc": ""
+      "evidence": "gatekeeper.py exit 0 GATE_PASS: 8/8 OK, 19 unittests OK, dashboard PROBE_PASS HTTP200, diary 12 entries, stack LOCKED 2026-12-31 6 pkgs",
+      "updated_utc": "2026-12-31T21:04:33Z",
+      "evidence_sha256": "2378721b3ae5"
     }
   ]
 }

@@ -1,0 +1,16 @@
+{
+  "timestamp_utc": "2026-12-31T20:57:44Z",
+  "root_dir": "/home/user/Arena",
+  "node": "v22.22.3",
+  "npm": "10.9.8",
+  "pnpm": "missing",
+  "bun": "missing",
+  "python3": "Python 3.11.2",
+  "uv": "missing",
+  "go": "missing",
+  "cargo": "missing",
+  "git": "git version 2.39.5",
+  "chromium": "missing",
+  "egress_npm": "open",
+  "egress_pypi": "blocked"
+}

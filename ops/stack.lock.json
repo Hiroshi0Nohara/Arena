@@ -1,13 +1,38 @@
 {
-  "status": "UNLOCKED",
-  "verified_date_utc": "",
-  "verification_method": "REPLACE_WITH: npm_view | pip_index | web_search_official_docs",
+  "status": "LOCKED",
+  "verified_date_utc": "2026-12-31",
+  "verification_method": "web_search_official_docs + api.github.com releases/tags + pip index versions + npm view + python3 --version",
   "target_runtime": {
-    "language": "",
-    "runtime_version": "",
-    "package_manager": ""
+    "language": "PowerShell 5.1 (Windows target) + Python 3 stdlib (verifier/dashboard)",
+    "runtime_version": "Windows PowerShell 5.1 built-in; sandbox python 3.11.2; node v22.22.3 (npm ping only, no npm deps)",
+    "package_manager": "none (zero-dependency by design; PS5.1 built-in cmdlets + Python stdlib)"
   },
-  "packages": {},
+  "packages": {
+    "python": {
+      "version": "3.11.2",
+      "source_uri": "https://www.python.org/downloads/release/python-3112/"
+    },
+    "windows-powershell-5.1": {
+      "version": "5.1.26100.0-family (built into Windows 11 26H2)",
+      "source_uri": "https://learn.microsoft.com/en-us/powershell/scripting/windows-powershell/overview"
+    },
+    "microsoft-xdp-for-windows": {
+      "version": "1.4.0",
+      "source_uri": "https://api.github.com/repos/microsoft/xdp-for-windows/releases/latest"
+    },
+    "microsoft-ebpf-for-windows": {
+      "version": "1.8.0",
+      "source_uri": "https://api.github.com/repos/microsoft/ebpf-for-windows/tags"
+    },
+    "hp-rtl8822ce-driver-2024.10.231.0": {
+      "version": "2024.10.231.0",
+      "source_uri": "https://ftp.hp.com/pub/softpaq/sp173501-174000/sp173924.exe"
+    },
+    "pytest-registry-probe-only": {
+      "version": "9.2.0",
+      "source_uri": "https://pypi.org/project/pytest/9.2.0/"
+    }
+  },
   "whitelisted_legacy_exceptions": [],
-  "instructions_for_agent": "Before writing app code, replace packages with exact verified late-2026 versions (e.g. {'next': {'version': '16.x.y', 'source_uri': 'https://...'}}), set verified_date_utc to YYYY-MM-DD (in 2026), and flip status to LOCKED."
+  "instructions_for_agent": "Locked 2026-12-31. XDP v1.4.0/eBPF v1.8.0 are probe-only on this Win11 CLIENT (Server 2022/2025 supported per upstream usage.md); never auto-installed by the script."
 }
