@@ -4,6 +4,19 @@ For: Windows 11 Pro 26H2 (26300.10251) · HP EliteBook 845 G8 · Ryzen 7 PRO 585
 Realtek RTL8822CE · BSNL home 2.4 GHz (ground floor, ch 6) + office 5 GHz ·
 60–80% on AC (solar), battery lectures = YouTube 1080p for 6 h without buffering.
 
+> **STATUS CORRECTION (2026-12-31) — read this first:** Earlier "production-ready /
+> ship-and-forget" claims for this project are **withdrawn**. v1.3.0 is a
+> *statically validated prototype*, not production-ready software. What is actually
+> proven: PowerShell grammar parse (tree-sitter; this sandbox has no `pwsh` or
+> `powershell`), Python-mirror unit tests, and deterministic packaging. What is
+> **not** proven: execution of any mode on your Windows 11 PC; any measured
+> stock-vs-Reach13 A/B speed difference on identical hardware (`tools/benchmark.py`
+> is ordinal mechanism scoring, and the PS `-Mode Benchmark` has never run on the
+> target machine); eBPF/XDP installation (probe-only — nothing is installed); and
+> access-daemon creation (Reach13 manages an *existing* `C:\NetForge\NetForge.exe`,
+> it does not embed or build one). Do not treat `[GATE_PASS]` as on-device proof —
+> it only passed the sandbox checks listed in `ops/verify_cmds.json`.
+
 Your existing NetForge tray daemon (`C:\NetForge\NetForge.exe`) is **kept as-is**.
 Reach13 adds the layer it never had: dual AC/battery power personalities, a
 SSID/band watcher, encrypted DNS done properly, anti-stall radio registry values
@@ -12,7 +25,7 @@ with backup + read-back verification, and an XDP/eBPF probe (see
 
 ## Run it (in this order, on your PC)
 
-Copy `NetForge-Reach13.ps1` anywhere (e.g. Desktop). **v1.3.0 access-first ship-and-forget:**
+Copy `NetForge-Reach13.ps1` anywhere (e.g. Desktop). **v1.3.0 access-first (prototype, see status correction above):**
 mutating modes auto-relaunch through UAC when not elevated — no more "run as
 admin" dead ends. Read-only modes (Audit/XdpProbe) never elevate.
 

@@ -127,3 +127,25 @@ honestly weaker:
 3. Optional opt-in mode to (re)install/manage the proxy/DPI/SSTP daemon
    layer with explicit risk notes, since SNI/IP-block access is the one
    REACH dimension where 2022 still beats Reach13 outright.
+
+## Retraction — production-readiness claims withdrawn (2026-12-31, SD-020/SD-021)
+
+The user correctly identified that earlier "production ready / ship-and-forget"
+framing overclaimed. Withdrawn. Accurate status of v1.3.0:
+
+- **Proven (sandbox, static):** tree-sitter-powershell grammar parse of all
+  modules (the sandbox has no `pwsh`/`powershell`, so nothing was executed);
+  34 Python unit tests over the offline mirrors; deterministic zip + manifest.
+- **Not proven:** runtime behavior of any PS mode on the target Win11 26H2 PC;
+  scheduled-task/UAC behavior across reboot/logon; measured same-hardware
+  stock-vs-Reach13 A/B results (the Python dominance matrix is ordinal
+  mechanism scoring over sourced facts, not measurement; the PS benchmark has
+  never executed on the target).
+- **Explicitly not implemented:** eBPF-for-Windows/XDP installation or program
+  loading (probe-only, `04-XdpProbe.ps1`); embedding/building the NetForge
+  access daemon (managed if present at `C:\NetForge\NetForge.exe`, otherwise
+  absent).
+- **Required before any production-ready claim:** on-device Audit/Benchmark
+  logs from the actual PC, a same-hardware stock-vs-Reach13 measured A/B run,
+  reboot/logon task survival evidence, and an explicit decision on the
+  daemon/eBPF layer (embed+install, or remove from scope and claims).
