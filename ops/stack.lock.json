@@ -1,0 +1,13 @@
+{
+  "status": "UNLOCKED",
+  "verified_date_utc": "",
+  "verification_method": "REPLACE_WITH: npm_view | pip_index | web_search_official_docs",
+  "target_runtime": {
+    "language": "",
+    "runtime_version": "",
+    "package_manager": ""
+  },
+  "packages": {},
+  "whitelisted_legacy_exceptions": [],
+  "instructions_for_agent": "Before writing app code, replace packages with exact verified late-2026 versions (e.g. {'next': {'version': '16.x.y', 'source_uri': 'https://...'}}), set verified_date_utc to YYYY-MM-DD (in 2026), and flip status to LOCKED."
+}

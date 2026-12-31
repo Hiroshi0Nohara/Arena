@@ -1,0 +1,92 @@
+{
+  "schema_version": "2026.12",
+  "project_name": "REPLACE_WITH_PROJECT_NAME",
+  "tasks": [
+    {
+      "id": "T0_ENV_PROBE",
+      "title": "Probe Arena sandbox runtimes, tooling, disk budget, and network egress",
+      "status": "pending",
+      "blockedBy": [],
+      "exit_criteria": "ops/bootstrap.sh executed; ops/state/env_caps.json written with node/python/git/egress status",
+      "evidence": "",
+      "updated_utc": ""
+    },
+    {
+      "id": "T1_STACK_LOCK",
+      "title": "Verify late-2026 package versions & docs via live search/registries and lock stack",
+      "status": "pending",
+      "blockedBy": [
+        "T0_ENV_PROBE"
+      ],
+      "exit_criteria": "ops/stack.lock.json status=LOCKED with >=3 pinned 2026 packages & source URIs; ops/verify_cmds.json configured=true; entries logged in source_diary.jsonl",
+      "evidence": "",
+      "updated_utc": ""
+    },
+    {
+      "id": "T2_ARCH_CONTRACT",
+      "title": "Design system architecture, shared typed contracts/schemas, DB migrations, and repo scaffold",
+      "status": "pending",
+      "blockedBy": [
+        "T1_STACK_LOCK"
+      ],
+      "exit_criteria": "docs/ARCHITECTURE.md + config files + typed schemas/models + clean repo tree committed",
+      "evidence": "",
+      "updated_utc": ""
+    },
+    {
+      "id": "T3_CORE_BACKEND",
+      "title": "Implement full backend/core domain logic, validation, persistence, and error handling",
+      "status": "pending",
+      "blockedBy": [
+        "T2_ARCH_CONTRACT"
+      ],
+      "exit_criteria": "All backend routes/services implemented with zero stubs, real validation, structured logging, and .env.example",
+      "evidence": "",
+      "updated_utc": ""
+    },
+    {
+      "id": "T4_CORE_FRONTEND",
+      "title": "Implement full production frontend/CLI/client wired to real backend contracts",
+      "status": "pending",
+      "blockedBy": [
+        "T3_CORE_BACKEND"
+      ],
+      "exit_criteria": "All views/components/client flows built with responsive accessible UI, real API wiring, zero mock arrays, zero single-file HTML toys",
+      "evidence": "",
+      "updated_utc": ""
+    },
+    {
+      "id": "T5_TEST_SUITE",
+      "title": "Write and pass automated unit, integration, and live HTTP smoke tests",
+      "status": "pending",
+      "blockedBy": [
+        "T4_CORE_FRONTEND"
+      ],
+      "exit_criteria": "Test suite passes with 0 failures + browser_probe.py --http passes against live running local server",
+      "evidence": "",
+      "updated_utc": ""
+    },
+    {
+      "id": "T6_HARDENING_AUDIT",
+      "title": "Run production build, strict typecheck, linter, secret scan, and README runbook",
+      "status": "pending",
+      "blockedBy": [
+        "T5_TEST_SUITE"
+      ],
+      "exit_criteria": "Production build succeeds cleanly; 0 lint/type errors; 0 leaked secrets; README.md verified",
+      "evidence": "",
+      "updated_utc": ""
+    },
+    {
+      "id": "T7_GATEKEEPER_CLOSURE",
+      "title": "Execute cold-start gatekeeper verification and confirm [GATE_PASS]",
+      "status": "pending",
+      "blockedBy": [
+        "T6_HARDENING_AUDIT"
+      ],
+      "exit_criteria": "python3 /home/user/ops/gatekeeper.py exits 0 and prints [GATE_PASS]",
+      "evidence": "",
+      "updated_utc": ""
+    }
+  ]
+}
