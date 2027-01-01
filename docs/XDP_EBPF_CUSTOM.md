@@ -42,6 +42,33 @@ each attempted and reported, none silently faking the next:
    `-AllowTestSigning` sets `testsigning on` and tells the user to reboot
    and re-run. Secure Boot firmware settings are never touched by script.
 
+## Find #42 — invented attach broker (ebpf-for-windows #3748) — REACH 12 / PROOF A
+
+Primary source inspected 2027-01-01 (GitHub API, SD-033): issue #3748
+"bpf object load - NMR Attach failing with attach guid all zeroes" plus the
+maintainer (shpalani) resolution. Contradiction resolved: earlier notes
+framed this as "XDP extension must be installed first" (PROOF I). The
+primary source is precise — the all-zero attach GUID / "Program information
+provider module ID mismatch" means the **XDP eBPF provider is not enabled**
+for program type `xdp` (legacy `xdp_test` provider registered instead), even
+when both MSIs are present. Prescribed enable sequence: trust `xdp.cer`
+(`certutil -addstore Root` + `TrustedPublisher`), set
+`HKLM\SYSTEM\CurrentControlSet\Services\xdp\Parameters\XdpEbpfEnabled=1`
+(REG_DWORD), `net stop/start xdp`, then load canonically:
+`netsh ebpf add program <file> interface=<ifIndex>` (type from `SEC("xdp")`).
+
+Invention shipped in `09-EbpfXdp.ps1` (v1.5.3): `Enable-R13XdpEbpfProvider`
+(idempotent cert stores + registry enable + conditional service restart),
+`Get-R13WifiIfIndex`, `Test-R13AttachFailureSignature` (error 22 / module ID
+mismatch / all-zero GUID), and `Invoke-R13ShieldLoadAttempt` driving
+canonical-ifIndex → param → positional attempts with one signature-triggered
+repair+retry cycle. Also fixed in passing: attempts used `type=xdp/pass`,
+which is not the registered program-type name — now `type=xdp` (inferred
+from `SEC("xdp")` in the canonical form). Version pairing still matters
+(xdp-for-windows #768): pinned eBPF v1.8.0 + XDP v1.4.0 channel. Status
+gains `xdp_ebpf_enabled` read-back. On-device load remains the verifier
+(SD-021 unchanged).
+
 ## Honest limits (carried over from SD-021)
 
 - The .o was compiled here (zig cc 0.17.1, `-target bpfel-linux-gnu`, upstream

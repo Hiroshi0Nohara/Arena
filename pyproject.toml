@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netforge-reach13"
-version = "1.5.2"
+version = "1.5.3"
 description = "NetForge Reach13: RTL8822CE true-nature network tuning suite (PowerShell deliverable + Python mirrors/tests)"
 readme = "README.md"
 requires-python = ">=3.11"

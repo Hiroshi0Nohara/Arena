@@ -23,8 +23,9 @@ Realtek RTL8822CE · BSNL home 2.4 GHz (ground floor, ch 6) + office 5 GHz ·
 Your existing NetForge tray daemon (`C:\NetForge\NetForge.exe`) is **kept as-is**.
 Reach13 adds the layer it never had: dual AC/battery power personalities, a
 SSID/band watcher, encrypted DNS done properly, anti-stall radio registry values
-with backup + read-back verification, and an XDP/eBPF probe (see
-`docs/XDP_EBPF_VERDICT.md` for why XDP is probed, not installed, on this client OS).
+with backup + read-back verification, and a custom XDP/eBPF packet-path ladder with an invented attach broker
+that self-heals the all-zero-GUID provider failure (ebpf-for-windows
+#3748; see `docs/XDP_EBPF_CUSTOM.md` find #42).
 
 ## Run it (in this order, on your PC)
 

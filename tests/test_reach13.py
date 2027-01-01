@@ -157,7 +157,7 @@ class PowerShellContractTests(unittest.TestCase):
             "ebpf-for-windows.x64.1.8.0.msi",
             "f3e6269dfe8e5b51650cb90a8931f29dc39602408d3813218194291ecd375d54",
             "r13_xdp_shield",
-            "type=xdp/pass",
+            "type=xdp interface=",
             "ADDLOCAL=xdp_ebpf",
             "InstallAll",
             "InstallAccessDaemon",
@@ -367,3 +367,31 @@ class BugfixRegressionTests(unittest.TestCase):
     def test_watcher_band_helper_skips_restart_when_already_set(self):
         self.assertIn("function Set-R13WatcherBand", self.text)
         self.assertIn("no set, no adapter restart", self.text)
+
+
+class AttachBrokerTests(unittest.TestCase):
+    """Tokens for the invented #3748 attach broker (T24)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (ROOT / "NetForge-Reach13.ps1").read_text(encoding="utf-8", errors="replace")
+
+    def test_provider_enable_sequence_present(self):
+        self.assertIn("function Enable-R13XdpEbpfProvider", self.text)
+        self.assertIn("XdpEbpfEnabled", self.text)
+        self.assertIn("-addstore {0}", self.text)
+        self.assertIn("TrustedPublisher", self.text)
+
+    def test_canonical_ifindex_load_present(self):
+        self.assertIn("function Get-R13WifiIfIndex", self.text)
+        self.assertIn("interface={1}", self.text)
+        self.assertIn("canonical-ifindex", self.text)
+
+    def test_signature_repair_retry_present(self):
+        self.assertIn("function Test-R13AttachFailureSignature", self.text)
+        self.assertIn("module ID mismatch", self.text)
+        self.assertIn("repair-canonical-ifindex", self.text)
+
+    def test_registered_program_type_name(self):
+        self.assertNotIn("type=xdp/pass", self.text)
+        self.assertIn("type=xdp interface=", self.text)

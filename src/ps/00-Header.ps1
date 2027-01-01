@@ -23,7 +23,7 @@ param(
     [switch]$SkipEbpfXdp
 )
 
-$script:ReleaseVersion = '1.5.2'
+$script:ReleaseVersion = '1.5.3'
 $script:BenchmarkFailed = $false
 $script:BaseDir        = 'C:\NetForgeReach13'
 $script:BackupRoot     = 'C:\NetForgeReach13\Backup'

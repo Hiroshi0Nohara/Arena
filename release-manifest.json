@@ -1,20 +1,20 @@
 {
   "product": "NetForge-Reach13",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "built_utc": "2026-12-31",
-  "zip": "NetForge-Reach13-1.5.2.zip",
-  "zip_sha256": "614170fb823479d90cc11d64c4643b70962330a2483ecea1b2ee74ec815ea846",
-  "zip_bytes": 124083,
+  "zip": "NetForge-Reach13-1.5.3.zip",
+  "zip_sha256": "92739bab26d64ac1cb3fad04cce3eafadc58769f4bfdf50249add4fe7c1d72bf",
+  "zip_bytes": 126168,
   "files": [
     {
       "path": "NetForge-Reach13.ps1",
-      "sha256": "d011742e49cc722bcfd10027f4e2153b7029cdc3adc151dd02f1065c03ee49a4",
-      "bytes": 260703
+      "sha256": "d7cb11d81a419fc77a00a93635e9ede65f419d88afc8a17fef25e4c0b65b0f34",
+      "bytes": 265332
     },
     {
       "path": "README.md",
-      "sha256": "5a56bca6313dd8ab4a26283f5a1d9d376a947241786aff477a7f75ae89df5b37",
-      "bytes": 8816
+      "sha256": "74d4e405684b11d46b0f020305b7c4e673b279c63a8fb49cc70f8d0a8bcfac4f",
+      "bytes": 8893
     },
     {
       "path": "docs/ARCHITECTURE.md",
@@ -33,8 +33,8 @@
     },
     {
       "path": "docs/XDP_EBPF_CUSTOM.md",
-      "sha256": "d024c439482e5116758a9835b5436723011aff1ff887ca954ed343af8812503f",
-      "bytes": 6827
+      "sha256": "edefbb574d8145d79acfc61dc81c7cd9ed3650d08a0bd9ba4972afeb29876463",
+      "bytes": 8533
     },
     {
       "path": "docs/PARITY_2022.md",

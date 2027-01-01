@@ -287,6 +287,18 @@
       "evidence": "ruff 0.17.8 check+format clean (55 findings fixed: percent-format->f-strings, shebang exec bits, blind-except scoping via per-file ignores, SIM114); pyproject.toml (ruff lint select E,F,I,UP,B,SIM,RUF,PLW,BLE,EXE,FURB); dashboard typed+threading (already threading, now annotated, identical routes); .editorconfig; GH Actions ci.yml (ubuntu: ruff/build/parse/unittest; windows: real pwsh Parser API + PSScriptAnalyzer errors-only + Audit execution); YAML validated; 44 tests OK; v1.5.2 zip packaged",
       "updated_utc": "2026-12-31T21:56:18Z",
       "evidence_sha256": "7ac893a42b5f"
+    },
+    {
+      "id": "T24_ATTACH_BROKER_INVENTION",
+      "title": "Invented XDP attach broker: idempotent provider-enable (cert stores + XdpEbpfEnabled=1 + conditional xdp restart), canonical ifIndex load, #3748 signature-triggered repair+retry, type=xdp fix, v1.5.3 + gatekeeper + CI",
+      "status": "verified",
+      "blockedBy": [
+        "T23_MODERNIZE_HARDEN"
+      ],
+      "exit_criteria": "Objective command exit 0",
+      "evidence": "Primary-source #3748 maintainer resolution implemented as invented attach broker in 09-EbpfXdp.ps1 (provider enable + canonical ifIndex load + signature repair cycle + type=xdp fix); AttachBrokerTests 4/4 + legacy token corrected; 48 tests OK; tree-sitter PARSE_OK 13 files; v1.5.3 zip packaged sha256 92739bab; cold gatekeeper exit 0; SD-032/033/034 recorded. On-device load still pending per SD-021.",
+      "updated_utc": "2027-01-01T16:45:56Z",
+      "evidence_sha256": "afdd5753a9bd"
     }
   ]
 }
